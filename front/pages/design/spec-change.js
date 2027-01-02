@@ -17,7 +17,8 @@ const discarded =
   '分析中に作業案件を確認したため、結果を表示していません。もう一度「影響を分析」を押してください。';
 
 // from は、要再確認の設計書から開いたときの戻り先。変更がある仕様だけを続けて分析する。
-// from.base は設計書を確認した版。返す関数へ過去の版を渡すと、比較元に選べるようになる。
+// from.base は最初に選ぶ比較元の版で、label はその説明、note は選んでいる間に示す注意。返す関数へ過去の版を渡すと、比較元に
+// 選べるようになる。
 export function mountImpact(root, doc, projectId, api, current, from) {
   root.replaceChildren();
   if (doc?.type !== 'SPEC') return () => {};
@@ -36,6 +37,7 @@ export function mountImpact(root, doc, projectId, api, current, from) {
   let busy = false;
   // 比較元。空なら直前の版、ほかは過去の版の照合値。
   const base = node('select', '');
+  const note = '（' + (from?.base?.label ?? '設計書を確認した版') + '）';
   const chosen = () => (base.value ? { base: base.value } : {});
   function options(rows) {
     const value = base.options.length ? base.value : (from?.base?.digest ?? '');
@@ -45,13 +47,13 @@ export function mountImpact(root, doc, projectId, api, current, from) {
       if (row.state !== 'kept' || seen.has(row.digest) || row.digest === rows.at(-1).digest)
         continue;
       seen.add(row.digest);
-      const checked = row.digest === from?.base?.digest ? '（設計書を確認した版）' : '';
+      const checked = row.digest === from?.base?.digest ? note : '';
       choices.push([row.digest, versionTitle(row) + checked]);
     }
     // 一覧を読む前や、選んだ後に本文が消えた場合も、黙って別の版に変えない。
     if (value && !seen.has(value)) {
       const old = [...base.options].find((option) => option.value === value)?.textContent;
-      choices.push([value, old ?? '第' + from.base.no + '版（設計書を確認した版）']);
+      choices.push([value, old ?? (from.base.no ? '第' + from.base.no + '版' : '過去の版') + note]);
     }
     base.replaceChildren(
       ...choices.map(([digest, text]) => {
@@ -63,7 +65,11 @@ export function mountImpact(root, doc, projectId, api, current, from) {
     base.value = value;
   }
   options([]);
+  const range = node('p', from?.base?.note ?? '');
+  const showRange = () => (range.hidden = !from?.base?.note || base.value !== from.base.digest);
+  showRange();
   base.onchange = () => {
+    showRange();
     if (!output.childElementCount) return;
     output.replaceChildren();
     fold.count.textContent = fold.note.textContent = '';
@@ -246,9 +252,10 @@ export function mountImpact(root, doc, projectId, api, current, from) {
       '比較元の版と現在の保存本文を比較します。下書きは含みません。分析だけでは変更しません。',
     ),
     source,
+    range,
     button('影響を分析', analyze),
   );
-  if (from) controls.append(button('設計書に戻る', from.back));
+  if (from?.back) controls.append(button('設計書に戻る', from.back));
   panel.append(controls, status, output);
   root.append(panel);
   if (!from) return options;

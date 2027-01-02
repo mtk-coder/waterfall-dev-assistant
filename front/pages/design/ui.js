@@ -13,11 +13,20 @@ const types = new Map([...$('type').options].map((o) => [o.value, o.text]));
 let documents = [],
   plans = [],
   designChecks,
+  changeRequests = [],
   signer,
   editing,
   planning = new URLSearchParams(location.search).get('view') === 'plans',
   steps = [],
   busy = false;
+
+// 本文と一緒に受け取った版。確認や過去の版の操作で designChecks だけを新しくしても、表示中の
+// 本文の版は変わらないため、別の画面の変更を見つける照合にはこちらを使う。
+let received = {};
+function receive(latest) {
+  ({ documents, plans, designChecks, signer, changeRequests = [] } = latest);
+  received = { ...designChecks?.specs, ...latest.versions };
+}
 
 // 資料と計画は同じ欄を切り替えて使うため、開閉は別々に残す。
 const foldName = () => 'design-' + (planning ? 'plans' : 'documents');
@@ -321,10 +330,238 @@ async function confirmDesign({ version, specs }) {
   tell(panel, message);
 }
 
+// 本文の変更を残す変更要求。採用したもののうち、この仕様書を対象にするものだけを選べる。
+// 選ばなくても保存できる。requested は、変更要求の画面から指定されたもの。
+let requested = new URLSearchParams(location.search).get('changeRequest');
+let openedId;
+const offered = () =>
+  planning || editing?.type !== 'SPEC'
+    ? []
+    : changeRequests.filter((row) => row.specIds.includes(editing.id));
+const requestUrl = (id) =>
+  '/ledger?' + new URLSearchParams({ view: 'requests', request: id }) + location.hash;
+function requestLink(id, text) {
+  const link = element('a', text);
+  link.href = requestUrl(id);
+  return link;
+}
+function showRequests() {
+  const id = requested;
+  const box = $('change-request');
+  box.replaceChildren();
+  const rows = offered();
+  const found = rows.find((row) => row.id === id);
+  if (id && !found && editing && !planning)
+    box.append(
+      element(
+        'p',
+        '指定された変更要求は、採用した状態ではないか、この仕様書を対象にしていません。変更要求に残さずに保存できます。',
+      ),
+      requestLink(id, '変更要求を確かめる'),
+    );
+  if (!rows.length) return;
+  const label = element('label', '本文の変更を残す変更要求（任意）');
+  const select = document.createElement('select');
+  select.id = 'request';
+  for (const [value, text] of [
+    ['', '残さない'],
+    ...rows.map((row) => [row.id, 'CR-' + row.number + '　' + row.title]),
+  ]) {
+    const option = element('option', text);
+    option.value = value;
+    select.append(option);
+  }
+  select.value = found ? found.id : '';
+  select.onchange = () => (requested = select.value || null);
+  label.append(select);
+  box.append(
+    label,
+    element('small', '選んで本文を変えると、直す前と直した後の版を変更要求に残します。'),
+  );
+}
+const wholeRange =
+  '直す前の版から今までの、すべての変更を比べます。変更要求に残していない変更も含みます。';
+const linkedRequest = () => $('request')?.value || null;
+
+const noun = () => (editing?.type === 'SPEC' ? '仕様書' : '資料');
+const flat = (value) => value.replace(/\r\n?/g, '\n');
+const sameSet = (a, b) => a.length === b.length && a.every((id) => b.includes(id));
+const sameDocument = (doc, { title, content, sourceIds }) =>
+  (title === undefined || doc.title === title) &&
+  (content === undefined || flat(doc.content) === flat(content)) &&
+  (sourceIds === undefined || sameSet(doc.sourceIds, sourceIds));
+
+// 結果を、操作した「変更を保存」の近くに示す。
+function notice(text, ...nodes) {
+  $('status').textContent = '';
+  $('error').textContent = text;
+  for (const node of nodes) $('error').append(' ', node);
+  $('error').focus();
+}
+function action(text, click) {
+  const button = element('button', text);
+  button.type = 'button';
+  button.onclick = click;
+  return button;
+}
+
+// 入力を残したまま、一覧を読み直す。読めなければ、もう一度試す操作を示して null を返す。
+async function readLatest(retry) {
+  if (busy || !matchesNav()) {
+    if (!busy) notice('作業対象を確認できません。入力は残しています。', retry());
+    return null;
+  }
+  busy = true;
+  $('workspace').inert = true;
+  let latest, failed;
+  try {
+    if (!(await verifyProject(revision, true)) || !matchesNav()) return null;
+    latest = await api('/api/design?' + new URLSearchParams({ projectId: target }), {
+      cache: 'no-store',
+    });
+  } catch (error) {
+    failed = error.message;
+  } finally {
+    busy = false;
+    $('workspace').inert = false;
+    release();
+  }
+  if (stopped) return null;
+  if (latest && matchesNav()) return latest;
+  notice(
+    '最新の内容を読み込めませんでした。入力は残しています。' + (latest ? '' : failed),
+    retry(),
+  );
+  return null;
+}
+
+// 開いている資料を最新にし、base から変えた欄だけ、入力を残す。残した欄と別の画面の変更を返す。
+function adopt(latest, now, base) {
+  const title = $('title').value;
+  const content = $('content').value;
+  const sourceIds = selected();
+  const kept = {
+    title: title.trim() !== base.title && title.trim() !== now.title,
+    content: flat(content) !== flat(base.content) && flat(content) !== flat(now.content),
+    sources: !sameSet(sourceIds, base.sourceIds) && !sameSet(sourceIds, now.sourceIds),
+  };
+  receive(latest);
+  openItem(now, false);
+  if (kept.title) $('title').value = title;
+  if (kept.content) $('content').value = content;
+  if (kept.sources) {
+    for (const input of $('choices').querySelectorAll('input'))
+      input.checked = sourceIds.includes(input.value);
+    showSpecs();
+  }
+  const any = kept.title || kept.content || kept.sources;
+  return { kept, any, moved: flat(now.content) !== flat(base.content) };
+}
+const replaced =
+  '本文は別の画面でも変わりました。このまま保存すると、入力した本文に置き換わります。下の「過去の版」で、別の画面の変更を確かめてください。';
+const removed = () =>
+  'この' + noun() + 'は、別の画面で削除されました。入力を写してから、一覧を選び直してください。';
+
+// 別の画面で資料か変更要求が変わり、保存できなかったとき。
+async function catchUp() {
+  const old = editing;
+  const latest = await readLatest(catchUpButton);
+  if (!latest) return;
+  const now = latest.documents.find((doc) => doc.id === old.id);
+  if (!now) return notice(removed());
+  const { kept, any, moved } = adopt(latest, now, old);
+  notice(
+    '最新の' +
+      noun() +
+      'を読み込みました。' +
+      (any ? '変えた欄の入力は残しています。' : '') +
+      (moved && kept.content ? replaced : ''),
+  );
+}
+const catchUpButton = () =>
+  action('入力を残して最新の' + noun() + 'を読み込む', () => catchUp());
+
+// 送った保存の応答が届かなかったとき。結果を確かめるまで、同じ保存を送り直さない。
+// sent は送った内容、ids は送る前からあった資料と計画。
+let unsettled;
+const settleButton = () => action('保存されたかを確かめる', () => settle());
+function unsure() {
+  notice('保存できたかを確認できません。入力は残しています。', settleButton());
+}
+async function settle() {
+  const { sent, ids } = unsettled;
+  const old = editing;
+  const latest = await readLatest(settleButton);
+  if (!latest || !unsettled) return;
+  const again = (what) =>
+    what + 'されていませんでした。入力は残しています。もう一度「' + $('save').textContent + '」を押してください。';
+  if (!old) {
+    const made = (sent.action === 'plan' ? latest.plans : latest.documents).find(
+      (row) =>
+        !ids.has(row.id) &&
+        (sent.action === 'plan'
+          ? row.title === sent.title &&
+            sameSet(row.sourceIds, sent.sourceIds) &&
+            row.steps.map((step) => step.title).join('\n') ===
+              sent.steps.map((step) => step.title).join('\n')
+          : row.type === sent.type && sameDocument(row, sent)),
+    );
+    unsettled = undefined;
+    if (!made) return notice(again('登録'));
+    registration = undefined;
+    if (sent.action === 'plan') {
+      receive(latest);
+      openItem(made, false);
+      return finish('登録されていました。');
+    }
+    const { any } = adopt(latest, made, sent);
+    return any
+      ? notice('登録されていました。その後に変えた欄の入力は残しています。')
+      : finish('登録されていました。');
+  }
+  const now = latest.documents.find((doc) => doc.id === old.id);
+  unsettled = undefined;
+  if (!now) {
+    if (sent.action !== 'delete') return notice(removed());
+    receive(latest);
+    openItem(undefined, false);
+    return finish('資料は削除されていました。');
+  }
+  if (sent.action === 'delete') {
+    adopt(latest, now, old);
+    return notice('資料は削除されていませんでした。入力は残しています。');
+  }
+  const done = sameDocument(now, sent);
+  const { kept, any, moved } = adopt(latest, now, done ? { ...old, ...sent } : old);
+  if (!done) return notice(moved && kept.content ? '保存を確認できませんでした。' + replaced : again('保存'));
+  const links = sent.changeRequest
+    ? [
+        '変更要求に残ったかは、次のリンクで確かめられます。',
+        requestLink(sent.changeRequest.id, '変更要求を確かめる'),
+      ]
+    : [];
+  return any
+    ? notice('保存されていました。その後に変えた欄の入力は残しています。', ...links)
+    : finish('保存されていました。', ...links);
+}
+function finish(text, ...nodes) {
+  $('status').textContent = text;
+  for (const node of nodes) $('status').append(' ', node);
+  $('editor').dispatchEvent(new document.defaultView.Event('ach:saved', { bubbles: true }));
+  $('status').focus();
+}
+
 // 一覧から選んだ資料を URL に残し、再読み込みで同じ資料を開く。画面を開いただけでは加えない。
 function keepAddress(item) {
   const url = new URL(location.href);
+  // 変更要求の指定は、開いた仕様書だけに使う。
+  if (openedId !== undefined && openedId !== (item?.id ?? null)) {
+    requested = null;
+    url.searchParams.delete('changeRequest');
+  }
+  openedId = item?.id ?? null;
   if (!loaded && !url.searchParams.has('document')) return;
+  url.searchParams.delete('base');
   if (planning || !item) url.searchParams.delete('document');
   else url.searchParams.set('document', item.id);
   const { history } = document.defaultView;
@@ -352,6 +589,7 @@ function renderList() {
 
 function openItem(item, focus = true, from = undefined) {
   editing = item;
+  unsettled = registration = undefined;
   keepAddress(item);
   showCheck();
   const shown = planning ? null : item;
@@ -404,6 +642,7 @@ function openItem(item, focus = true, from = undefined) {
     $('remove').hidden = !item;
     $('save').textContent = planning ? '計画を登録' : item ? '変更を保存' : '資料を登録';
   }
+  showRequests();
   bindAttachments();
   if (focus) $('heading').focus();
 }
@@ -434,13 +673,20 @@ function payload() {
   const content = $('content').value;
   if (!content.trim()) throw new Error('本文を入力してください。');
   // 出典にした仕様書は、画面に表示していた版で確認したものとして記録する。
-  const specVersions = Object.fromEntries(sourceIds.map((id) => [id, designChecks?.specs[id]]));
+  const specVersions = Object.fromEntries(sourceIds.map((id) => [id, received[id]]));
   const shown = $('type').value === 'DESIGN' && sourceIds.length ? { specVersions } : {};
   if (!editing)
     return { action: 'create', type: $('type').value, title, content, sourceIds, ...shown };
   const changes = { action: 'update', id: editing.id };
   if (title !== editing.title) changes.title = title;
-  if (content !== editing.content.replace(/\r\n?/g, '\n')) changes.content = content;
+  if (content !== editing.content.replace(/\r\n?/g, '\n')) {
+    changes.content = content;
+    // 表示していた版を添え、別の画面の変更を知らずに上書きしない。
+    const id = linkedRequest();
+    const seen = received[editing.id];
+    if (id) changes.changeRequest = { id, seen };
+    else if (seen) changes.seen = seen;
+  }
   if (
     sourceIds.length !== editing.sourceIds.length ||
     sourceIds.some((id) => !editing.sourceIds.includes(id))
@@ -455,6 +701,10 @@ let target;
 let stopped = false;
 let revision = 0;
 let loaded = false;
+// 保存中に案件の再確認が始まった。終わってから画面を戻す。
+let held = false;
+// 新しい仕様書の登録ごとの番号。同じ入力を送り直しても、2件にしない。
+let registration;
 
 function stop(message) {
   if (stopped) return;
@@ -479,7 +729,8 @@ function matchesNav(version = revision) {
 }
 
 // 表示開始時の対象を固定し、切替で停止した画面には以後どの応答も反映しない。
-async function verifyProject(version = revision) {
+// strict なら、通信の失敗では画面を閉じず、呼び出し元に任せる。
+async function verifyProject(version = revision, strict = false) {
   if (!matchesNav(version)) return false;
   try {
     const { projects, activeProjectId } = await api('/api/projects', { cache: 'no-store' });
@@ -493,7 +744,8 @@ async function verifyProject(version = revision) {
     if (!current)
       stop(target ? 'プロジェクトを確認できません。' : 'プロジェクトを選択してください。');
     return current;
-  } catch {
+  } catch (error) {
+    if (strict) throw error;
     if (matchesNav(version)) stop('プロジェクトを確認できません。再読み込みしてください。');
     return false;
   }
@@ -501,6 +753,7 @@ async function verifyProject(version = revision) {
 
 async function save(remove = false) {
   if (busy || $('workspace').hidden || !matchesNav()) return;
+  if (unsettled) return settle();
   let data;
   try {
     data = remove ? { action: 'delete', id: editing.id } : payload();
@@ -525,41 +778,64 @@ async function save(remove = false) {
   $('workspace').inert = true;
   $('error').textContent = '';
   $('status').textContent = '保存中…';
+  const ids = new Set([...documents, ...plans].map((row) => row.id));
+  const spec = data.action === 'create' && data.type === 'SPEC';
+  if (spec && registration?.body !== body)
+    registration = { body, id: globalThis.crypto.randomUUID() };
+  // posted は送り始めたこと、done は結果を画面に示し終えたこと。
+  let posted = false;
+  let saved = false;
+  let done = false;
   try {
-    if (!(await verifyProject()) || !matchesNav()) return;
+    if (!(await verifyProject(revision, true)) || !matchesNav()) return;
+    posted = true;
     const query = new URLSearchParams({ expectedProjectId: target });
     const result = await api('/api/design?' + query, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        ...(data.action === 'create' && data.type === 'SPEC'
-          ? { 'X-Registration-Id': globalThis.crypto.randomUUID() }
-          : {}),
+        ...(spec ? { 'X-Registration-Id': registration.id } : {}),
       },
       body,
     });
-    if (!(await verifyProject()) || !matchesNav()) return;
-    // 仕様書か設計書を保存すると、確認の状態も変わる。
-    const tracked = !planning && !remove && ['SPEC', 'DESIGN'].includes(result.type);
-    if (result.taskGeneration || tracked) {
+    saved = true;
+    if (!(await verifyProject(revision, true)) || !matchesNav()) return;
+    const chosen = remove ? null : linkedRequest();
+    // 資料を保存すると、本文の版と確認の状態も変わる。
+    const reread = !planning && !remove;
+    if (reread) {
       const latest = await api('/api/design?' + new URLSearchParams({ projectId: target }), {
         cache: 'no-store',
       });
-      if (!(await verifyProject()) || !matchesNav()) return;
-      ({ documents, plans, designChecks, signer } = latest);
+      if (!(await verifyProject(revision, true)) || !matchesNav()) return;
+      receive(latest);
     } else if (planning) plans.push(result);
-    else if (remove) documents = documents.filter((d) => d !== editing);
-    else if (editing) documents[documents.indexOf(editing)] = result;
-    else documents.push(result);
+    else documents = documents.filter((d) => d !== editing);
+    done = true;
     openItem(
       remove
         ? undefined
-        : result.taskGeneration || tracked
+        : reread
           ? documents.find((d) => d.id === result.id)
           : result,
       false,
+      // 続けて影響を確かめられるよう、直す前の版と比べて開く。
+      result.changeRequest?.base
+        ? {
+            analyze: true,
+            base: { digest: result.changeRequest.base, label: '直す前の版', note: wholeRange },
+          }
+        : undefined,
     );
     $('status').textContent = remove ? '資料を削除しました。' : '保存しました。';
+    if (result.changeRequest) {
+      const { id, number } = result.changeRequest;
+      $('status').append(
+        ' 変更要求 CR-' + number + ' に、直す前と直した後の版を残しました。 ',
+        requestLink(id, '変更要求に戻る'),
+      );
+    } else if (chosen)
+      $('status').append(' 本文の版が変わっていないため、変更要求には何も残していません。');
     if (checkOf(editing)?.state === 'stale')
       $('status').append(
         ' この設計書は要再確認のままです。見直しが終わったら「仕様書との確認」で確認済みにしてください。',
@@ -573,22 +849,38 @@ async function save(remove = false) {
     showGeneration($('status'), result.taskGeneration, target);
     $('status').focus();
   } catch (error) {
-    if (!(await verifyProject()) || !matchesNav()) return;
+    if (done || !matchesNav()) return;
+    if (!posted) {
+      notice('保存していません。サーバーに接続できませんでした。入力は残しています。');
+      return;
+    }
+    if (saved || ![400, 409, 413].includes(error.status)) return;
+    done = true;
     if (error.status === 409 && error.message === changed) {
       stop(error.message);
       return;
     }
-    if (![400, 409, 413].includes(error.status)) {
-      stop('保存結果を確認できません。再読み込みして登録状況を確認してください。');
-      return;
-    }
-    $('status').textContent = '';
-    $('error').textContent = error.message;
+    if (!(await verifyProject()) || !matchesNav()) return;
+    notice(error.message);
+    if (error.status === 409 && (data.changeRequest || data.seen))
+      $('error').append(' ', catchUpButton());
   } finally {
     busy = false;
     $('workspace').inert = false;
+    if (posted && !done && !stopped) {
+      unsettled = { sent: data, ids };
+      unsure();
+    } else if (!posted && !stopped && !$('error').textContent)
+      notice('保存していません。作業対象の確認と重なりました。もう一度押してください。');
+    release();
     if ($('error').textContent) $('error').focus();
   }
+}
+// 保存中に始まった案件の再確認を、保存の後で済ませる。入力と保存の結果は残る。
+function release() {
+  if (!held) return;
+  held = false;
+  syncNavigation();
 }
 
 $('projects').href = '/projects' + location.hash;
@@ -615,23 +907,35 @@ $('editor').onsubmit = (event) => {
   save();
 };
 $('remove').onclick = () => {
-  if (editing && confirm('「' + editing.title + '」を削除しますか？過去の版も消え、元に戻せません。基準の版に使った版は残ります。基準の版の記録を読めないときは、過去の版をすべて残します。' + (editing.type === 'SPEC' ? '要件の一覧で確定した要件の記録は残ります。' : '')))
+  if (editing && confirm('「' + editing.title + '」を削除しますか？過去の版も消え、元に戻せません。基準の版に使った版は残ります。基準の版の記録を読めないときは、過去の版をすべて残します。' + (editing.type === 'SPEC' ? '要件の一覧で確定した要件の記録は残ります。変更要求の記録は残りますが、直す前と直した後の版は消えます。' : '')))
     save(true);
 };
 
 async function load(version) {
   try {
-    const project = await verifyProject(version);
+    // 保存の結果を確かめられていない入力は、通信の失敗で隠さない。
+    const project = await verifyProject(version, !!unsettled);
     if (!project || !matchesNav(version)) return;
     if (!loaded) {
       const data = await api('/api/design?' + new URLSearchParams({ projectId: target }), {
         cache: 'no-store',
       });
       if (!(await verifyProject(version)) || !matchesNav(version)) return;
-      ({ documents, plans, designChecks, signer } = data);
+      receive(data);
       const wanted = planning ? null : new URLSearchParams(location.search).get('document');
       const found = documents.find((d) => d.id === wanted);
-      openItem(wanted ? found : planning ? plans[0] : documents[0], false);
+      const base = new URLSearchParams(location.search).get('base');
+      openItem(
+        wanted ? found : planning ? plans[0] : documents[0],
+        false,
+        // 変更要求から開いたときは、直す前の版を比較元にして影響分析を始める。
+        found && base
+          ? {
+              analyze: true,
+              base: { digest: base, label: '変更要求で直す前の版', note: wholeRange },
+            }
+          : undefined,
+      );
       // 別の資料を代わりに開くと、見直す対象を取り違える。
       if (wanted && !found)
         $('status').textContent =
@@ -647,6 +951,7 @@ async function load(version) {
     $('workspace').hidden = false;
   } catch {
     if (!matchesNav(version)) return;
+    if (unsettled) return ($('workspace').hidden = false);
     stop(
       location.hash
         ? '読み込みに失敗しました。接続を確認してください。'
@@ -660,10 +965,13 @@ function syncNavigation() {
   revision++;
   $('workspace').hidden = true;
   if (busy) {
-    stop('保存結果を確認できません。再読み込みして登録状況を確認してください。');
+    // 同じ案件を確かめ直している間は、保存の結果を待ってから画面を戻す。
+    if (nav.projectState === 'loading' || matchesNav()) held = true;
+    else stop('保存結果を確認できません。再読み込みして登録状況を確認してください。');
     return;
   }
   if (nav.projectState === 'loading') return;
+  if (nav.projectState === 'error' && unsettled) return ($('workspace').hidden = false);
   if (nav.projectState !== 'ready') {
     stop(
       location.hash

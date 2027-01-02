@@ -236,6 +236,7 @@ if (root) {
     ['/inspection', '観点表', 0],
     ['/ai-rules.html', 'AI指示・規約', 0],
     ['/traceability', 'トレーサビリティ', 0],
+    ['/ledger', '案件の記録', 0],
     ['/consistency', '文書整合性', 0],
     ['/review', '実装・変更レビュー', 3],
     ['/security', 'セキュリティ', 4],
@@ -973,6 +974,7 @@ if (root) {
     // 別案件の同名タスクに引き継がない。認証用フラグメントと工程は維持する。
     const url = new URL(location.href);
     url.pathname = path;
+    for (const key of ['changeRequest', 'base', 'request']) url.searchParams.delete(key);
     for (const key of [...idKeys, 'caseId', 'document', 'specId', 'inspectionId', ...idKeys.map(workKey)]) url.searchParams.delete(key);
     if (url.href !== location.href) view.history.replaceState(null, '', url);
     forget();

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>案件の記録 | Waterfall Dev Assistant</title>
+    <link rel="stylesheet" href="/shared/base.css" />
+    <link rel="stylesheet" href="/shared/nav.css" />
+    <link rel="stylesheet" href="/static/pages/ledger/ui.css" />
+    <script type="module" src="/shared/nav.js"></script>
+    <script type="module" src="/static/pages/ledger/ui.js"></script>
+  </head>
+  <body>
+    <div id="app-nav"></div>
+    <main>
+      <header>
+        <p class="eyebrow">LEDGER</p>
+        <h1>案件の記録</h1>
+      </header>
+      <p role="status" id="status" tabindex="-1">読み込み中…</p>
+      <a id="projects" hidden>プロジェクト管理を開く</a>
+      <button id="reload" hidden>再読み込み</button>
+      <div id="workspace" hidden>
+        <section
+          data-panel="requests"
+          id="change-requests"
+          aria-labelledby="change-requests-title"
+        ></section>
+      </div>
+    </main>
+  </body>
+</html>

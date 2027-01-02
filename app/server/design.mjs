@@ -2,10 +2,17 @@ import { randomUUID } from 'node:crypto';
 import { digest } from '../core/patch.mjs';
 import { generateSpec, registerOnce } from '../services/tasks/materials.mjs';
 import { createRequire } from 'node:module';
-import { eraseVersion, findVersion, inspectVersions, readVersion } from '../storage/versions.mjs';
+import {
+  eraseVersion,
+  findVersion,
+  inspectVersions,
+  readVersion,
+  versionIndex,
+} from '../storage/versions.mjs';
 import { textVersion } from '../core/version.mjs';
 import { fullDifference } from '../services/review/spec-change.mjs';
 import { createPlan, editDocument } from '../services/design/catalog.mjs';
+import { adoptedRequests, checkLink, impactBase, linkEdit } from '../services/projects/ledger.mjs';
 import { readName } from '../services/projects/signoffs.mjs';
 import {
   checkOverview,
@@ -149,12 +156,33 @@ function showVersion(sql, project, item, no) {
   const same = digest === textVersion(item.content);
   return { no, title, body, same, ...fullDifference(body, item.content) };
 }
+// 画面が表示していた版を添えた保存では、別の画面の変更を知らずに上書きさせない。
+function checkSeen(project, { action, id, content, seen }) {
+  if (action !== 'update' || content === undefined || seen === undefined) return;
+  const now = project.documents?.find((doc) => doc.id === id)?.content;
+  if (typeof now !== 'string' || typeof content !== 'string') return;
+  if (![seen, textVersion(content)].includes(textVersion(now)))
+    throw new Error(
+      '表示した後に、別の画面でこの資料の本文が変わりました。上書きしないよう、保存していません。',
+    );
+}
 function get(db, sql, query) {
   const project = select(db, query.get('projectId'));
   const { documents = [], plans = [] } = project;
   const id = query.get('id');
-  if (id === null)
-    return { documents, plans, designChecks: checks(project, sql), signer: readName(db) };
+  if (id === null) {
+    const view = { documents, plans, designChecks: checks(project, sql), signer: readName(db) };
+    const changeRequests = adoptedRequests(project);
+    // 表示した本文の版。仕様書の分は designChecks.specs にある。
+    const versions = documents.flatMap(({ id, type, content }) =>
+      type !== 'SPEC' && typeof content === 'string' ? [[id, textVersion(content)]] : [],
+    );
+    return {
+      ...view,
+      ...(versions.length ? { versions: Object.fromEntries(versions) } : {}),
+      ...(changeRequests.length ? { changeRequests } : {}),
+    };
+  }
   if (query.has('versions')) {
     versioned(project, id, sql);
     return inspectVersions(sql, db, project, id);
@@ -207,6 +235,16 @@ export function handle({ c, method, url, body, registrationId }, dependencies = 
       const versions = inspectVersions(sql, db, project, id);
       return { result, ...versions, designChecks: checks(project, sql) };
     }
+    // 変更要求は、人が画面で選んだときだけ結び付ける。矛盾の修正や AI の結果の反映では残さない。
+    if (body.changeRequest !== undefined) {
+      if (body.action !== 'update') throw new Error('変更要求は、仕様書の変更にだけ残せます。');
+      const link = checkLink(project, body.changeRequest, body.id);
+      const result = saveDocument(project, body, trace, db);
+      const row = linkEdit(db, project, link);
+      const base = row && impactBase(row, link.specId, versionIndex(sql, project.id));
+      return { ...result, changeRequest: row && { id: row.id, number: row.number, base } };
+    }
+    checkSeen(project, body);
     const save = () => saveDocument(project, body, trace, db);
     return body.type === 'SPEC'
       ? registerOnce(project, 'spec', body, registrationId, save)
