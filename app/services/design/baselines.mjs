@@ -6,6 +6,7 @@ import { comparable, textVersion } from '../../core/version.mjs';
 import { readName } from '../projects/signoffs.mjs';
 import { fullDifference } from '../review/spec-change.mjs';
 import { readNonfunctional } from './nonfunctional.mjs';
+import { requirementList } from './requirement-designs.mjs';
 
 // 合意した時点の資料の組。資料の ID と本文の照合値だけを案件の baselines に置き、本文は
 // versions の表に残す。資料・records には触れず、レビューやテストの結果を古くしない。
@@ -42,8 +43,13 @@ export function gather(project) {
       });
     }
   }
+  let requirements;
   return {
     rows,
+    // 要件の一覧も、使うときに1回だけ計算する。
+    get requirements() {
+      return (requirements ??= requirementList(project));
+    },
     shown: [...rows.values()].filter((row) => !row.empty),
     gone: (id) => !rows.has(id) && whole[typeOf(id) === 'UML' ? 'umlDiagrams' : 'documents'],
   };
@@ -74,13 +80,26 @@ const nonfunctionalValue = (project) =>
         .map(({ key, decision, value }) => [key, decision, value]),
     ),
   );
-const nonfunctional = { item: textItem('nonfunctional'), title: '非機能要件' };
+// 資料のほかに、固定した時の内容を文章にして残す記録。
+const records = {
+  nonfunctional: {
+    title: '非機能要件',
+    text: nonfunctionalText,
+    value: nonfunctionalValue,
+  },
+  requirements: {
+    title: '要件の一覧',
+    text: (project, all) => all.requirements.text,
+    value: (project, all) => all.requirements.value,
+  },
+};
+const noRequirements = requirementList({}).value;
 
-const revisionOf = (project, { shown }) =>
+const revisionOf = (project, all) =>
   digest(
     JSON.stringify([
-      shown.map(({ id, title, version }) => [id, title, version]),
-      nonfunctionalValue(project),
+      all.shown.map(({ id, title, version }) => [id, title, version]),
+      ...Object.values(records).map(({ value }) => value(project, all)),
     ]),
   );
 
@@ -105,10 +124,10 @@ function stateOf({ rows, gone }, { id, version }) {
   if (current.version === null || !/^[0-9a-f]{64}$/.test(version)) return 'unknown';
   return current.version === version ? 'same' : 'changed';
 }
-function nonfunctionalState(project, row) {
-  const fixed = text(row.texts?.nonfunctional?.value);
+function recordState(project, all, row, key) {
+  const fixed = text(row.texts?.[key]?.value);
   if (!fixed) return 'unknown';
-  return fixed === nonfunctionalValue(project) ? 'same' : 'changed';
+  return fixed === records[key].value(project, all) ? 'same' : 'changed';
 }
 
 function describe(project, all, row, find, changes) {
@@ -138,6 +157,13 @@ function describe(project, all, row, find, changes) {
       nowNo: (current?.version && find(item.id, current.version)?.no) ?? null,
     };
   });
+  const record = (key) => ({
+    state: open ? recordState(project, all, row, key) : null,
+    ...version(textItem(key), row.texts?.[key]?.version),
+  });
+  // 要件の一覧を残す前に固定した基準の版では null。変更とは数えない。
+  const requirements = row.texts?.requirements === undefined ? null : record('requirements');
+  const unused = row.texts?.requirements?.value === noRequirements;
   const used = new Set(fixed.map((item) => item.id));
   const others = new Set(list(row.otherIds));
   const rest = all.shown.filter(({ id }) => open && !used.has(id));
@@ -149,10 +175,11 @@ function describe(project, all, row, find, changes) {
     damaged: !soundBaseline(row),
     released: open ? null : { ...signed(row.released), reason: text(row.released?.reason) ?? '' },
     items,
-    nonfunctional: {
-      state: open ? nonfunctionalState(project, row) : null,
-      ...version(nonfunctional.item, row.texts?.nonfunctional?.version),
-    },
+    nonfunctional: record('nonfunctional'),
+    requirements,
+    // 要件を使っていない案件では、要件の一覧の行を出さない。
+    withoutRequirements:
+      (requirements ? unused && requirements.state !== 'changed' : all.requirements.value === noRequirements),
     // 固定した時に選ばなかった資料は、後から足した資料と分ける。
     added: pick(({ id }) => !others.has(id)),
     others: pick(({ id }) => others.has(id)),
@@ -222,7 +249,7 @@ export function createBaseline(db, project, { title, revision, ids }, keep) {
   const all = gather(project);
   if (revision !== revisionOf(project, all))
     throw new Error(
-      '表示した後に資料または非機能要件が変わりました。一覧を読み込み直して、内容を確かめてください。',
+      '表示した後に資料、非機能要件、要件の一覧のどれかが変わりました。一覧を読み込み直して、内容を確かめてください。',
     );
   const wanted = new Set(Array.isArray(ids) ? ids : []);
   const picked = all.shown.filter((row) => wanted.has(row.id) && row.version !== null);
@@ -230,16 +257,21 @@ export function createBaseline(db, project, { title, revision, ids }, keep) {
     throw new Error('固定する資料を1件以上、一覧から選んでください。');
   const at = new Date().toISOString();
   const name = readName(db);
-  const content = nonfunctionalText(project);
+  const contents = Object.entries(records).map(([key, record]) => ({
+    key,
+    title: record.title,
+    content: record.text(project, all),
+    value: record.value(project, all),
+  }));
   keep(
     picked.map((row) => row.id),
-    [{ ...nonfunctional, content, at, name }],
+    contents.map(({ key, title, content }) => ({ item: textItem(key), title, content, at, name })),
   );
   const fixed = {
     items: picked.map(({ id, title, version }) => ({ id, title, version })),
-    texts: {
-      nonfunctional: { version: textVersion(content), value: nonfunctionalValue(project) },
-    },
+    texts: Object.fromEntries(
+      contents.map(({ key, content, value }) => [key, { version: textVersion(content), value }]),
+    ),
   };
   const row = {
     id: 'BASE-' + randomUUID(),
@@ -276,7 +308,7 @@ export function releaseBaseline(db, project, { id, reason }) {
   return row;
 }
 
-// 固定した1件と、今の内容。item は資料の ID か 'nonfunctional'。
+// 固定した1件と、今の内容。item は資料の ID か、'nonfunctional' か 'requirements'。
 export function fixedItem(project, id, item) {
   const row = select(project, id);
   const all = gather(project);
@@ -291,15 +323,18 @@ export function fixedItem(project, id, item) {
       unclear: unsoundBaselines(rows.filter((other) => !same.includes(other))),
     };
   };
-  if (item === 'nonfunctional') {
-    const version = text(row.texts?.nonfunctional?.version);
+  if (Object.hasOwn(records, item)) {
+    const version = text(row.texts?.[item]?.version);
+    if (item === 'requirements' && version === null)
+      throw new Error('この基準の版に、要件の一覧は残っていません。');
+    const state = recordState(project, all, row, item);
     return {
-      ...{ item: nonfunctional.item, version, until },
-      state: open ? nonfunctionalState(project, row) : null,
-      content: open ? nonfunctionalText(project) : null,
+      ...{ item: textItem(item), version, until },
+      state: open ? state : null,
+      content: open ? records[item].text(project, all) : null,
       present: false,
-      same: nonfunctionalState(project, row) === 'same',
-      ...users((other) => other.texts?.nonfunctional?.version === version),
+      same: state === 'same',
+      ...users((other) => other.texts?.[item]?.version === version),
     };
   }
   const found = row.items.find((other) => text(other?.id) !== null && other.id === item);

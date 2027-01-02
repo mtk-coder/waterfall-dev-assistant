@@ -2,10 +2,33 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   bodyOf,
+  codesIn,
   compareMarks,
   readUnits,
   numberCheck,
 } from '../../../../app/services/design/requirement-rows.mjs';
+
+test('文の途中の番号を、行頭の番号と同じ形で読み、値や別の番号と取り違えない', () => {
+  const cases = [
+    ['R-1とR-12、R-1.5を扱う', ['R-1', 'R-12', 'R-1.5']],
+    ['（REQ-01）「F-01-02」要件R-3の画面', ['REQ-01', 'F-01-02', 'R-3']],
+    ['Ｒ－１２、ｒｅｑ＿０１', ['R-12', 'REQ_01']],
+    ['FR001/FR002。', ['FR001', 'FR002']],
+    ['要件3を扱う。要件-4', ['要件3', '要件-4']],
+    ['R-1①、R-2²', ['R-1', 'R-2']],
+    ['R-3.', ['R-3']],
+    ['1.5秒、-5℃、2.3、14日、A4、MP3、UTF-8、SHA-256', []],
+    ['要件3件、要件5つ、要件 24件、全要件3、機能要件4、要件1.5', []],
+    ['R-1a、XR_1a、R-1-b、R-1.md、https://example.com/R-9/R-8', []],
+    ['CR-1、PR-2', ['CR-1', 'PR-2']],
+  ];
+  for (const [text, expected] of cases) assert.deepEqual(codesIn(text), expected, text);
+  // 長い英字の続きでも、時間がかからない。
+  const start = performance.now();
+  for (const text of ['a'.repeat(200000), 'a-'.repeat(100000), 'a_'.repeat(100000)])
+    assert.deepEqual(codesIn(text), []);
+  assert.ok(performance.now() - start < 2000);
+});
 
 const units = (content) => readUnits(content).units;
 const texts = (content) => units(content).map(({ text }) => text);

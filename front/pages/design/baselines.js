@@ -41,6 +41,9 @@ const states = {
 };
 const step = 20;
 const nonfunctional = 'nonfunctional';
+const requirements = 'requirements';
+const requirementsResidue =
+  '同じ文は、仕様書、要件の一覧の記録、ほかの基準の版にも残っていることがあります。';
 const nonfunctionalResidue =
   '同じ値は、今の非機能要件の入力と、ほかの基準の版で固定した非機能要件にも残っていることがあります。';
 
@@ -271,7 +274,7 @@ export async function mountBaselines(root, projectId, api, verify) {
     form.append(
       caption,
       fold.element,
-      el('p', '非機能要件の今の入力も、一緒に残します。'),
+      el('p', '非機能要件の今の入力と、確定した要件の一覧（番号・文・対応する設計書）も、一緒に残します。'),
       signerNote(document, data.signer),
       actions,
       result,
@@ -307,6 +310,9 @@ export async function mountBaselines(root, projectId, api, verify) {
     const rows = [
       ...row.items.map((item) => ({ ...item, label: label(item), item: item.id })),
       { ...row.nonfunctional, label: '非機能要件', item: nonfunctional },
+      ...(row.requirements && !row.withoutRequirements
+        ? [{ ...row.requirements, label: '要件の一覧', item: requirements }]
+        : []),
       ...row.added.map((item) => ({ state: added, label: label(item), item: item.id })),
     ];
     return Object.entries(states).map(([state, text]) => ({
@@ -380,6 +386,14 @@ export async function mountBaselines(root, projectId, api, verify) {
       fold.append(head, list, more);
       details.append(folds(fold, row.id + ' same'));
     }
+    if (!row.requirements && !row.withoutRequirements)
+      details.append(
+        el(
+          'p',
+          'この基準の版は、要件の一覧を残す前に作りました。要件の変更は比べていません。',
+          'signed',
+        ),
+      );
     if (row.others.length)
       details.append(
         el(
@@ -599,6 +613,18 @@ export async function mountBaselines(root, projectId, api, verify) {
         first.append(' ', link);
         box.append(first);
       }
+      if (item.item === requirements) {
+        const link = el('a', '要件の一覧を開く');
+        link.href = '/traceability?view=requirements' + document.defaultView.location.hash;
+        const first = el(
+          'p',
+          requirementsResidue +
+            '誤って入れた値を消すときは、先に仕様書の本文を直し、要件の一覧でその要件を取り下げて「文を消す」を行ってください。消さずに固定すると、同じ値がまた残ります。',
+          'attention',
+        );
+        first.append(' ', link);
+        box.append(first);
+      }
       box.append(
         el('p', '固定した日時・名前・版の番号は残ります。消した本文は元に戻せません。'),
         el('p', residue),
@@ -620,7 +646,7 @@ export async function mountBaselines(root, projectId, api, verify) {
         mark(item.state, false);
         result.textContent =
           '固定した本文を消しました。' +
-          (item.item === nonfunctional ? nonfunctionalResidue : '') +
+          ({ nonfunctional: nonfunctionalResidue, requirements: requirementsResidue }[item.item] ?? '') +
           '控え、空き領域、取り消しや照合の記録などには残ることがあります。漏れて困る値は、発行元で無効にするか変更してください。';
         show(result);
       });

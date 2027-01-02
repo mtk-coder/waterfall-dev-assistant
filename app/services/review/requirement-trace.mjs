@@ -1,5 +1,11 @@
 import { digest } from '../../core/patch.mjs';
 import { textVersion } from '../../core/version.mjs';
+import {
+  covered,
+  designState,
+  doubtful,
+  requirementDesigns,
+} from '../design/requirement-designs.mjs';
 import { contentOf, readLinks, saveLink } from '../design/requirement-links.mjs';
 import { readUnits } from '../design/requirement-rows.mjs';
 import { readSpecs, stateOf, unsettled } from '../design/requirements.mjs';
@@ -7,15 +13,17 @@ import { excerptOf, fromWhole, sourceRows, titleOf, workOf } from '../tasks/mate
 import { evidenceStates, taskJudgeOf } from '../tasks/phase-gate.mjs';
 import { complete, traceParts } from './traceability.mjs';
 
-// 確定した要件ごとに、タスクから先の状態を示す。状態の決まりは持たず、対応表（traceParts）と
-// 工程完了チェック（taskJudgeOf）の結果を、要件に結び付くタスクの分だけに絞る。
+// 確定した要件ごとに、設計と、タスクから先の状態を示す。設計は requirement-designs.mjs で決める。
+// タスクから先の状態の決まりは持たず、対応表（traceParts）と工程完了チェック（taskJudgeOf）の結果を、
+// 要件に結び付くタスクの分だけに絞る。
 // 結び付けが確かでなければ、合格などと示さず「要再確認」にして、人に確かめてもらう。
-export const traceColumns = {
+const taskColumns = {
   task: 'タスク',
   implementation: '実装',
   review: 'レビュー',
   test: 'テスト',
 };
+export const traceColumns = { design: '設計', ...taskColumns };
 const unsure = '要再確認';
 const unlinked = '未紐付け';
 const done = new Set([...complete, '確認済み']);
@@ -171,7 +179,13 @@ function finder(spec) {
     const same = (code && codes.get(code)) || [];
     if (same.length === 1)
       return all(same, '番号は同じですが、タスクを作った時と行の文が違います。');
-    return { owners: [], reason: '元の行が、今の仕様書にありません。' };
+    return {
+      owners: [],
+      reason:
+        made && shaped.some(({ unit }) => unit)
+          ? '表の見出しが変わり、元の行の先頭の数の読み方（番号か値か）が変わりました。'
+          : '元の行が、今の仕様書にありません。',
+    };
   };
 }
 
@@ -192,7 +206,7 @@ function bind(spec, { parts, entries, links }) {
   const stepIds = new Set(parts.plans.flatMap((plan) => list(plan.steps).map((step) => step?.id)));
   for (const entry of entries) {
     const { t } = entry;
-    if (!Object.hasOwn(traceColumns, t.column)) continue;
+    if (!Object.hasOwn(taskColumns, t.column)) continue;
     const id = t.targetId ?? t.id;
     if (id.startsWith('CHANGE-')) {
       const { taskId } = parts.records.get(id);
@@ -292,7 +306,7 @@ function commonCause({ state, gaps }, counted, commonIds) {
 }
 
 // 要件1件の行。根拠に使うのは確かな結び付けだけ。
-function rowView({ spec, parts, bound, judge }, row) {
+function rowView({ spec, parts, bound, judge, designs }, row) {
   const mine = bound.relations.get(row);
   const settled = [...mine].filter(([, relation]) => isSettled(relation)).map(([id]) => id);
   const waiting = [...mine.values()].filter(({ kind }) => kind === 'unsure').length;
@@ -323,6 +337,9 @@ function rowView({ spec, parts, bound, judge }, row) {
   }
   for (const key of Object.keys(states))
     if (doubt && (done.has(states[key]) || states[key] === unlinked)) states[key] = unsure;
+  // 設計書はタスクを通さずに対応するため、タスクの結び付けが確かでなくても、設計の状態は変えない。
+  const related = designs.of(row);
+  const design = designState(related);
   return {
     id: row.id,
     number: row.number,
@@ -333,19 +350,23 @@ function rowView({ spec, parts, bound, judge }, row) {
     lines: spec.found.get(row)?.unit.lines.slice(0, 3) ?? [],
     tasks: settled.length,
     waiting,
+    waitingDesigns: [...related.values()].filter(({ kind }) => kind === 'unsure').length,
     state,
-    doubt,
-    cells: Object.fromEntries(
-      Object.entries(states).map(([key, value]) => [
-        key,
-        {
-          state: value,
-          missing: !done.has(value),
-          ...(key === 'review' && value === cells.review.state && shared && { shared }),
-          ...(key === 'task' && value === taskState && taskReason && { reason: taskReason }),
-        },
-      ]),
-    ),
+    doubt: doubt || design === doubtful,
+    cells: {
+      design: { state: design, missing: design !== covered },
+      ...Object.fromEntries(
+        Object.entries(states).map(([key, value]) => [
+          key,
+          {
+            state: value,
+            missing: !done.has(value),
+            ...(key === 'review' && value === cells.review.state && shared && { shared }),
+            ...(key === 'task' && value === taskState && taskReason && { reason: taskReason }),
+          },
+        ]),
+      ),
+    },
   };
 }
 
@@ -358,11 +379,12 @@ function collect(project, planId) {
   const all = readSpecs(project);
   const specs = new Map(all.map((spec) => [spec.id, spec]));
   const judge = taskJudgeOf(project);
+  const designs = requirementDesigns(project, all);
   const rows = parts.specs.flatMap(({ id }) => {
     const spec = specs.get(id);
     if (!spec?.rows.some(({ status }) => status === 'confirmed')) return [];
     const bound = bind(spec, { parts, entries: parts.bySpec.get(id), links });
-    return [{ spec, parts, bound, judge }];
+    return [{ spec, parts, bound, judge, designs }];
   });
   const deleted = all
     .filter((spec) => spec.deleted)
@@ -442,6 +464,24 @@ function locate(found, requirementId) {
   );
 }
 
+// 要件1件の設計書。選ぶ操作は設計書の画面で行うため、ここでは対応と理由だけを示す。
+function designsOf({ designs }, row) {
+  const related = designs.of(row);
+  const shown = [...related].map(([id, { kind, reason, lines, link }]) => ({
+    id,
+    title: designs.scopes.get(id).design.title,
+    kind,
+    ...(reason && { reason }),
+    lines: lines.slice(0, 3),
+    history: historyOf(link),
+  }));
+  // 選んだ設計書が削除されたか、この仕様書を出典にしなくなった。
+  const lost = [...designs.links(row.id)]
+    .filter(([id, { status }]) => status === 'linked' && !related.has(id))
+    .map(([id]) => ({ id, title: designs.scopes.get(id)?.design.title ?? null }));
+  return { designs: shown, lostDesigns: lost };
+}
+
 // 要件1件の詳細。タスクごとに、変更案・レビュー・テストの状態を示す。
 export function requirementDetail(
   project,
@@ -479,6 +519,7 @@ export function requirementDetail(
     specId: spec.id,
     text: row.text,
     reason: requirementReasons[stateOf(spec, row)] ?? null,
+    ...designsOf(item, row),
     linkedTasks: [...mine].map(([taskId, relation]) => {
       const [state, reason] = judge(parts.tasks.get(taskId));
       return {

@@ -1,6 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { digest } from '../../../../app/core/patch.mjs';
+import { textVersion } from '../../../../app/core/version.mjs';
+import { saveLink } from '../../../../app/services/design/requirement-links.mjs';
+import {
+  editRequirements,
+  overview as listRequirements,
+} from '../../../../app/services/design/requirements.mjs';
 import { specVersion } from '../../../../app/services/design/spec-checks.mjs';
 import { editNonfunctional } from '../../../../app/services/design/nonfunctional.mjs';
 import { applyInspection } from '../../../../app/services/inspection/checklists.mjs';
@@ -482,8 +488,28 @@ const supersede = (p) => {
   p.records[1].approvals[0].changeId = 'CHANGE-b';
 };
 const need = (id, phase, documentId) => ({ id, phase, title: '資料' + id.slice(5), documentId });
+const confirmed = (p, more) => ({
+  ...{ id: 'REQ-1', specId: 'SPEC-a', status: 'confirmed', number: 'R-1', code: null, marks: [] },
+  ...{ text: p.documents[0].content, digest: textVersion(p.documents[0].content), history: [] },
+  ...more,
+});
 const variants = {
   そのまま: () => {},
+  要件に設計なし: (p) => (p.requirements = [confirmed(p)]),
+  要件に設計あり: (p) => {
+    p.requirements = [confirmed(p)];
+    const { digest: version } = p.requirements[0];
+    p.requirementLinks = [
+      {
+        ...{ requirementId: 'REQ-1', column: 'design', targetId: 'DESIGN-a', status: 'linked' },
+        ...{ digest: version, content: 'x', history: [] },
+      },
+    ];
+  },
+  要件の文の変更: (p) => {
+    variants.要件に設計あり(p);
+    Object.assign(p.requirements[0], { text: '前の文', digest: textVersion('前の文') });
+  },
   '必要な資料の不足・割り当て済み': (p) =>
     (p.requiredMaterials = ['requirements', 'design', 'build', 'test'].flatMap((key, i) => [
       need('NEED-' + i, key, null),
@@ -943,6 +969,52 @@ test('必要な資料の一覧を使い始めても以前の判定を変更あ�
   assert.equal(phase('design').changes[0].href, '/design?view=baselines&required=NEED-1');
 });
 
+test('要件に対応する設計書は、確定する前の判定を変更ありにせず、判定した後の変化を示す', () => {
+  const { project, db, bodies, all, look, judge, changed, phase } = desk();
+  const edit = (input) => {
+    const { shown, candidates } = listRequirements(db, project, 'SPEC-a');
+    const confirm = candidates.map(({ key }) => key);
+    editRequirements(db, project, {
+      ...{ specId: 'SPEC-a', shown, action: 'confirm', confirm, exclude: [] },
+      ...input,
+    });
+  };
+  const [spec, design] = project.documents;
+  // 要件を調べる前のアプリが残した判定。
+  for (const { id } of all()) {
+    const body = JSON.parse(bodies.get(id));
+    delete body.methods.rows.requirementDesign;
+    bodies.set(id, JSON.stringify(body));
+  }
+  const silent = () => assert.deepEqual(look().flatMap((row) => [...row.changes, ...row.notes]), []);
+  silent();
+  edit();
+  project.tasks[0].status = 'pending';
+  assert.deepEqual(Object.keys(changed()), ['build'], 'ほかの種類の変更は隠さない');
+  assert.match(phase('design').notes.join(), /比べていません：要件に対応する設計書。/);
+  project.tasks[0].status = 'done';
+  judge('design', { reason: '了承' });
+  silent();
+  const [row] = project.requirements;
+  const link = (status) =>
+    saveLink(db, project, {
+      ...{ requirement: row, targetId: design.id, column: 'design', content: 'x', status },
+    });
+  link('linked');
+  assert.deepEqual(changed(), { design: ['仕様書「' + spec.title + '」設計：不足 1件 → 確認済み 1件'] });
+  link('cleared');
+  assert.deepEqual(changed(), {});
+  // 状態が「不足」のままでも、設計のない要件が入れ替わったことを示す。
+  const other = { ...structuredClone(row), id: 'REQ-2', number: 'R-9', digest: 'f'.repeat(64) };
+  project.requirements.push(other);
+  assert.match(
+    changed().design[0],
+    /設計のない要件か、確かめる要件が変わりました（1件 → 2件）、確定した要件が変わりました/,
+  );
+  project.requirements.pop();
+  assert.deepEqual(changed(), {});
+});
+
 test('割り当てた資料の本文が変われば4工程とも示し、空白・改行と改名では示さず、1つの資料を1行にまとめる', () => {
   const flow = (text) => 'フロー図「貸出の流れ」' + text;
   for (const key of ['requirements', 'design', 'build', 'test']) {
@@ -996,7 +1068,7 @@ test('判定と同時に今の資料を基準の版として残し、どちら�
   // 設計以外の工程でも、資料が変わっていれば固定しない。
   const old = baseline();
   project.documents[2].content = '別の流れ';
-  assert.throws(() => judge('test', { baseline: old }), /基準の版に残す資料か非機能要件が変わり/);
+  assert.throws(() => judge('test', { baseline: old }), /基準の版に残す資料、非機能要件、要件の一覧のどれかが変わり/);
   project.documents[2].content = '流れ';
   for (const bad of [{ ...old, title: ' ' }, { ...old, title: 'a\nb' }, { title }, 'x', true])
     assert.throws(() => judge('design', { baseline: bad }));

@@ -7,6 +7,8 @@ import { textVersion } from '../../../app/core/version.mjs';
 import { handle } from '../../../app/server/baselines.mjs';
 import { handle as design } from '../../../app/server/design.mjs';
 import { handle as nonfunctional } from '../../../app/server/nonfunctional.mjs';
+import { handle as decisions } from '../../../app/server/phase-decisions.mjs';
+import { handle as requirements } from '../../../app/server/requirements.mjs';
 import { editDiagram } from '../../../app/services/design/uml.mjs';
 import { change } from '../../../app/services/projects/registry.mjs';
 import {
@@ -256,4 +258,61 @@ test('必要な資料の一覧を別のサーバーと直しても失わず、�
     () => handle({ c, method: 'POST', url: new URL('http://x/api/baselines'), body }),
     /変わりました/,
   );
+});
+
+test('固定した要件の一覧は、要件と設計書の変更・再起動・控えの後も同じ文で読み、消せる', (t) => {
+  const { c, home, projectId, get, post, create, update, fix } = prepare(t);
+  const spec = create('SPEC', '貸出', '- 登録できる\n- 検索できる\n');
+  const draw = create('DESIGN', '画面', 'R-1 の画面');
+  const url = new URL('http://x/api/requirements');
+  url.search = new URLSearchParams({ projectId });
+  update(spec.id, '- 登録できる\n- 検索できる\n');
+  design({
+    ...{ c, method: 'POST', url: new URL('http://x/api/design') },
+    body: { projectId, action: 'update', id: draw.id, sourceIds: [spec.id] },
+  });
+  const list = requirements({ c, method: 'GET', url });
+  const edit = (body) =>
+    requirements({
+      ...{ c, method: 'POST', url },
+      body: { projectId, specId: spec.id, shown: requirements({ c, method: 'GET', url }).shown, ...body },
+    });
+  edit({ action: 'confirm', confirm: list.candidates.map(({ key }) => key), exclude: [] });
+  const { done } = fix('要件定義');
+  // 工程の判定と同時に作っても、同じ内容を残す。
+  const gate = (method, body) => {
+    const place = new URL('http://x/api/phase-decisions');
+    if (!body) place.search = new URLSearchParams({ projectId });
+    return decisions({ c, method, url: place, body: body && { projectId, ...body } });
+  };
+  const now = gate('GET');
+  gate('POST', {
+    ...{ phase: 'design', result: 'done', reason: '理由' },
+    shown: now.phases.find(({ key }) => key === 'design').shown,
+    baseline: { title: '判定と同時', revision: now.baseline.revision },
+  });
+  const both = get().baselines.find(({ title }) => title === '判定と同時').id;
+  const read = (id) => get({ id, item: 'requirements' });
+  const before = read(done);
+  assert.equal(before.state, 'same');
+  assert.match(before.body, /R-1\u3000確定\n {2}登録できる[^]*「画面」[^]*R-2\u3000確定[^]*設計書\u3000なし/);
+  assert.equal(read(both).body, before.body);
+
+  edit({ action: 'withdraw', id: requirements({ c, method: 'GET', url }).confirmed[0].id });
+  update(draw.id, '書き直した画面');
+  update(spec.id, '- 別の仕様\n');
+  openRegistry(null, home);
+  const after = read(done);
+  assert.deepEqual([after.state, after.body], ['changed', before.body]);
+  assert.ok(after.changes.some(({ side, text }) => side === '新' && /取り下げ/.test(text)));
+  const row = get().baselines.find(({ id }) => id === done);
+  assert.deepEqual([row.requirements.state, row.requirements.kept], ['changed', true]);
+
+  // 文を消しても、ほかの資料と一覧はそのまま使える。
+  const { confirmation, baselines } = after.erase;
+  assert.deepEqual(baselines.sort(), ['判定と同時', '要件定義']);
+  post({ action: 'erase', id: done, item: 'requirements', confirmation, approved: true });
+  for (const id of [done, both]) assert.equal(read(id).body, null);
+  assert.equal(get({ id: done, item: draw.id }).body, 'R-1 の画面');
+  assert.equal(requirements({ c, method: 'GET', url }).confirmed.length, 1, '要件の記録は消えない');
 });

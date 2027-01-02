@@ -17,6 +17,7 @@ const spec = {
 
 async function page(t, options = {}) {
   const { documents = [], active = 'a', post, navState = 'ready', catalog } = options;
+  const { requirement } = options;
   const { designChecks, search = '', past = { rows: [], odd: 0, recorded: true } } = options;
   const dom = new JSDOM(readFileSync(new URL('pages/design/design.html', root), 'utf8'), {
     url: 'http://localhost/design' + search + '#sample',
@@ -39,7 +40,7 @@ async function page(t, options = {}) {
     delete globalThis.document;
     delete globalThis.location;
   });
-  const state = { active, requests: [], versions: [], posts: [], resync: 0 };
+  const state = { active, requests: [], versions: [], choices: [], posts: [], resync: 0 };
   const { document } = dom.window;
   const publish = (projectState, activeProjectId = '') => {
     Object.assign(document.getElementById('app-nav').dataset, { projectState, activeProjectId });
@@ -55,6 +56,11 @@ async function page(t, options = {}) {
     if (url.includes('&versions=1')) {
       state.versions.push(url);
       return Response.json(past);
+    }
+    if (url.startsWith('/api/requirements/designs')) {
+      const body = options.body && JSON.parse(options.body);
+      state.choices.push(body ?? url);
+      return requirement?.(body) ?? Response.json({ started: false, rows: [] });
     }
     state.requests.push(url);
     assert.equal(options.headers.Authorization, 'Bearer sample');
@@ -682,4 +688,86 @@ test('影響を見るリンクでは保存先の変更要求を選ばず、す�
   base.value = '';
   base.dispatchEvent(new window.Event('change'));
   assert.equal(range.hidden, true);
+});
+
+// 要件の選択の欄。中の動きは requirement-links.test.mjs で確かめ、ここでは資料の保存との組を確かめる。
+const requirementView = (chosen = false, shown = 's1') => ({
+  ...{ designId: 'DESIGN-1', version: 'v1', shown, signer: null, unreadable: 0, started: true },
+  ...{ specs: [{ id: 'SPEC-1', title: '受付' }], elsewhere: [] },
+  rows: [{ id: 'REQ-1', number: 'R-1', specId: 'SPEC-1', text: '条件', chosen, kind: null, lines: [] }],
+});
+const screenDesign = (id, content) => ({
+  ...{ id, type: 'DESIGN', title: '画面', content, sourceIds: ['SPEC-1'], specIds: ['SPEC-1'] },
+});
+async function choose(t, id, requirement) {
+  const catalog = (content) => ({
+    ...{ documents: [spec, screenDesign(id, content)], plans: [], versions: { [id]: content } },
+  });
+  let content = '版1';
+  const opened = await page(t, {
+    ...{ search: '?document=' + id, catalog: () => Response.json(catalog(content)) },
+    requirement,
+  });
+  const box = opened.get('requirement-links');
+  await settle();
+  return {
+    ...opened,
+    box,
+    change: (next) => (content = next),
+    check: () => {
+      box.querySelector('li input').click();
+    },
+    press: async (text) => {
+      [...box.querySelectorAll('button')].find((b) => b.textContent === text).click();
+      for (let i = 0; i < 6; i++) await settle();
+    },
+    result: () => box.querySelector('.requirement-result').textContent,
+  };
+}
+
+test('要件の選択は表示していた本文の版と送り、止まっても本文の入力と選択を残す', async (t) => {
+  let reply = () => Response.json({ error: '別の画面で変わりました。' }, { status: 409 });
+  const { get, state, check, press, result, change, box } = await choose(t, 'DESIGN-X', (body) =>
+    body ? reply() : Response.json(requirementView()),
+  );
+  get('title').value = '書きかけ';
+  check();
+  change('版2');
+  await press('要件の選択を保存');
+  const sent = () => state.choices.filter((row) => typeof row === 'object');
+  assert.deepEqual(sent()[0], {
+    ...{ projectId: 'a', designId: 'DESIGN-X', seen: '版1', shown: 's1', choices: { 'REQ-1': true } },
+  });
+  assert.match(result(), /別の画面で変わりました。選択は残しています/);
+  await press('選択を残して最新を読み込む');
+  assert.equal(get('content').value, '版2');
+  assert.equal(get('title').value, '書きかけ');
+  assert.equal(box.querySelector('li input').checked, true);
+  assert.match(result(), /最新の資料を読み込みました。変えた欄の入力は残しています/);
+  reply = () => Response.json(requirementView(true, 's2'));
+  await press('要件の選択を保存');
+  assert.equal(sent()[1].seen, '版2');
+  assert.match(result(), /保存しました/);
+  assert.equal(get('title').value, '書きかけ', '要件の保存は、資料の入力に触れない');
+  assert.equal(state.posts.length, 0);
+});
+
+test('要件の保存の応答が届かない間は、通信の失敗で画面を閉じない', async (t) => {
+  const { get, state, check, press, result, publish } = await choose(t, 'DESIGN-Y', (body) => {
+    if (body) throw new TypeError('切断');
+    return Response.json(requirementView());
+  });
+  check();
+  await press('要件の選択を保存');
+  assert.match(result(), /保存できたかを確認できません/);
+  publish('error', 'a');
+  assert.equal(get('workspace').hidden, false);
+  publish('ready', 'a');
+  await settle();
+  await press('保存されたかを確かめる');
+  assert.match(result(), /保存されていませんでした/);
+  state.active = 'b';
+  await press('要件の選択を保存');
+  assert.equal(get('workspace').hidden, true);
+  assert.equal(state.choices.filter((row) => typeof row === 'object').length, 1);
 });

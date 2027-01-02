@@ -302,6 +302,12 @@ function requirementRows() {
     unsure: '確認が必要',
     excluded: '関係なし',
   };
+  const designKinds = {
+    automatic: '本文の番号から自動で対応',
+    manual: '人が選択',
+    unsure: '確認が必要',
+    excluded: '扱わない',
+  };
   const decisions = {
     linked: '結び付けた',
     excluded: '関係がないと決めた',
@@ -559,6 +565,7 @@ function requirementRows() {
     const reasons = [
       row.state !== 'same' && '要件の文の確認が必要',
       row.waiting && '確かめる結び付け ' + row.waiting + '件',
+      row.waitingDesigns && '確かめる設計書 ' + row.waitingDesigns + '件',
     ].filter(Boolean);
     if (reasons.length) text.append(el('small', reasons.join(' ・ '), 'attention'));
     summary.append(el('strong', row.number ?? ''), text);
@@ -634,7 +641,7 @@ function requirementRows() {
     }
     const top = status();
     top.dataset.at = '';
-    body.append(el('h4', 'この要件のタスク'), top);
+    body.append(...designsOf(detail), el('h3', 'この要件のタスク'), top);
     if (!detail.linkedTasks.length) body.append(el('p', '結び付いているタスクはありません。'));
     const list = el('ul', undefined, 'requirement-tasks');
     for (const task of detail.linkedTasks) list.append(taskItem(detail, task, td));
@@ -644,7 +651,7 @@ function requirementRows() {
       const names = el('ul');
       for (const one of detail.shared) names.append(evidence(one, 'review'));
       body.append(
-        el('h4', '計画や資料の確認'),
+        el('h3', '計画や資料の確認'),
         el(
           'small',
           'ほかの要件にも関わる確認です。不適合や確認の残りは、この要件の状態にも含めます。適合だけでは合格にしません。',
@@ -664,6 +671,49 @@ function requirementRows() {
     }
   }
 
+  // 設計書との対応。選ぶ操作は、本文の番号と並べて確かめられる設計書の画面で行う。
+  function designsOf(detail) {
+    const open = ({ id, title }) =>
+      linkTo(title || id, '/design', { view: 'documents', document: id });
+    const ul = el('ul', undefined, 'requirement-tasks');
+    for (const design of detail.designs) {
+      const li = el('li');
+      const kind = el('span', designKinds[design.kind], 'requirement-kind');
+      kind.classList.toggle('attention', design.kind === 'unsure');
+      li.append(open(design), ' ', kind);
+      if (design.lines.length)
+        li.append(el('small', '本文の' + design.lines.join('、') + '行に番号があります。'));
+      if (design.reason)
+        li.append(
+          el('p', design.reason + '確かめるまで「設計あり」と示しません。設計書の「この設計書で扱う要件」で決められます。', 'attention'),
+        );
+      li.append(...history(design));
+      ul.append(li);
+    }
+    for (const design of detail.lostDesigns) {
+      const li = el('li');
+      li.append(
+        el(
+          'p',
+          design.title === null
+            ? '選んだ設計書は削除されています。'
+            : '選んだ設計書は、今はこの仕様書を出典にしていません。設計には数えていません。',
+          'attention',
+        ),
+        ...(design.title === null ? [el('small', design.id)] : [open(design)]),
+      );
+      ul.append(li);
+    }
+    return [
+      el('h3', 'この要件の設計書'),
+      ul.childElementCount
+        ? ul
+        : el(
+            'p',
+            '対応する設計書はありません。この仕様書を出典にした設計書の本文に要件の番号を書くか、設計書の「この設計書で扱う要件」で選びます。',
+          ),
+    ];
+  }
   function evidence(one, type) {
     const item = el('li');
     const where = {

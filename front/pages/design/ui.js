@@ -6,6 +6,7 @@ import { mountImpact } from '/static/pages/design/spec-change.js';
 import { mountVersions } from '/static/pages/design/versions.js';
 import { mountBaselines } from '/static/pages/design/baselines.js';
 import { mountNonfunctional } from '/static/pages/design/nonfunctional.js';
+import { mountRequirementLinks, waitingChoices } from '/static/pages/design/requirement-links.js';
 import { badges, mountDesignCheck, tell } from '/static/pages/design/design-check.js';
 
 const $ = (id) => document.getElementById(id);
@@ -463,20 +464,24 @@ const removed = () =>
   'この' + noun() + 'は、別の画面で削除されました。入力を写してから、一覧を選び直してください。';
 
 // 別の画面で資料か変更要求が変わり、保存できなかったとき。
-async function catchUp() {
+// quiet なら、結果を返して、操作した場所で示してもらう。
+async function catchUp(quiet = false) {
   const old = editing;
   const latest = await readLatest(catchUpButton);
   if (!latest) return;
   const now = latest.documents.find((doc) => doc.id === old.id);
   if (!now) return notice(removed());
   const { kept, any, moved } = adopt(latest, now, old);
-  notice(
+  const text =
     '最新の' +
-      noun() +
-      'を読み込みました。' +
-      (any ? '変えた欄の入力は残しています。' : '') +
-      (moved && kept.content ? replaced : ''),
-  );
+    noun() +
+    'を読み込みました。' +
+    (any ? '変えた欄の入力は残しています。' : '') +
+    (moved && kept.content ? replaced : '');
+  if (!quiet) return notice(text);
+  // 本文を置き換える前に気付けるよう、「変更を保存」の近くにも示す。
+  if (moved && kept.content) $('error').textContent = replaced;
+  return text;
 }
 const catchUpButton = () =>
   action('入力を残して最新の' + noun() + 'を読み込む', () => catchUp());
@@ -593,6 +598,14 @@ function openItem(item, focus = true, from = undefined) {
   keepAddress(item);
   showCheck();
   const shown = planning ? null : item;
+  mountRequirementLinks($('requirement-links'), shown, {
+    projectId: target,
+    api,
+    current: matchesNav,
+    seen: () => received[item.id],
+    exclusive,
+    refresh: () => catchUp(true),
+  });
   const setBases = mountImpact($('spec-change'), shown, target, api, matchesNav, from);
   mountVersions($('versions'), shown, {
     projectId: target,
@@ -876,6 +889,25 @@ async function save(remove = false) {
     if ($('error').textContent) $('error').focus();
   }
 }
+// 資料の保存と重ねずに、この案件が今も作業対象かを確かめてから run を行う。行わなければ undefined。
+async function exclusive(run) {
+  if (busy || $('workspace').hidden || !matchesNav()) return;
+  busy = true;
+  $('workspace').inert = true;
+  try {
+    if (!(await verifyProject(revision, true)) || !matchesNav()) return;
+    return await run();
+  } catch (error) {
+    if (error.status === 409 && error.message === changed) stop(changed);
+    throw error;
+  } finally {
+    busy = false;
+    $('workspace').inert = false;
+    release();
+  }
+}
+// 保存の結果を確かめられていない入力があるか。
+const unconfirmed = () => !!unsettled || waitingChoices();
 // 保存中に始まった案件の再確認を、保存の後で済ませる。入力と保存の結果は残る。
 function release() {
   if (!held) return;
@@ -914,7 +946,7 @@ $('remove').onclick = () => {
 async function load(version) {
   try {
     // 保存の結果を確かめられていない入力は、通信の失敗で隠さない。
-    const project = await verifyProject(version, !!unsettled);
+    const project = await verifyProject(version, unconfirmed());
     if (!project || !matchesNav(version)) return;
     if (!loaded) {
       const data = await api('/api/design?' + new URLSearchParams({ projectId: target }), {
@@ -951,7 +983,7 @@ async function load(version) {
     $('workspace').hidden = false;
   } catch {
     if (!matchesNav(version)) return;
-    if (unsettled) return ($('workspace').hidden = false);
+    if (unconfirmed()) return ($('workspace').hidden = false);
     stop(
       location.hash
         ? '読み込みに失敗しました。接続を確認してください。'
@@ -971,7 +1003,7 @@ function syncNavigation() {
     return;
   }
   if (nav.projectState === 'loading') return;
-  if (nav.projectState === 'error' && unsettled) return ($('workspace').hidden = false);
+  if (nav.projectState === 'error' && unconfirmed()) return ($('workspace').hidden = false);
   if (nav.projectState !== 'ready') {
     stop(
       location.hash

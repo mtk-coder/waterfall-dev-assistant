@@ -126,7 +126,7 @@ export function phaseDecisions(root, api, run) {
       count
         ? '今の資料 ' +
             count +
-            '件と非機能要件を、後の変更と比べられるように残します。' +
+            '件と、非機能要件、確定した要件の一覧を、後の変更と比べられるように残します。' +
             (unreadable ? '本文を読めない資料 ' + unreadable + '件は入りません。' : '')
         : '固定できる資料がないため、基準の版は残せません。',
       'hint',

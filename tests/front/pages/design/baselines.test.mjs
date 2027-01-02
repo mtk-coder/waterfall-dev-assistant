@@ -474,3 +474,33 @@ test('固定した後に変わった仕様書に、理由になる変更要求�
     /CR-7（今の採否は未決）、CR-8（今の採否は不採用）、CR-9（今の採否は保留）/,
   );
 });
+
+test('要件の一覧は、残した基準の版だけで比べ、以前の版では比べていないと示す', async (t) => {
+  const requirements = (state) => ({ state, no: null, kept: true });
+  const bases = [
+    base('BASE-4', { requirements: requirements('changed'), withoutRequirements: false, current: true }),
+    base('BASE-3', { requirements: null, withoutRequirements: false }),
+    // 要件を使っていない案件では、何も足さない。
+    base('BASE-2', { requirements: requirements('same'), withoutRequirements: true }),
+    base('BASE-1', { requirements: null, withoutRequirements: true }),
+  ];
+  const { box, state, press } = await open(t, view(bases));
+  const text = [...box.querySelectorAll('.baseline')].map((node) => node.textContent);
+  assert.match(text[0], /変更あり 1件.*要件の一覧/);
+  assert.match(text[1], /変更なし.*要件の一覧を残す前に作りました。要件の変更は比べていません/);
+  for (const other of text.slice(2)) assert.doesNotMatch(other, /要件の/);
+  state.detail = {
+    ...{ state: 'same', no: null, body: 'R-1　確定', changes: null },
+    erase: { baselines: ['合意'], uses: [], same: true, unclear: 0, confirmation: 'c' },
+  };
+  await press('要件の一覧の差を見る');
+  assert.match(state.paths.at(-1), /id=BASE-4&item=requirements/);
+  await press('要件の一覧の固定した本文を消す');
+  const question = box.querySelector('.version-question');
+  assert.match(question.textContent, /先に仕様書の本文を直し、要件の一覧でその要件を取り下げて「文を消す」/);
+  assert.match(question.querySelector('a').href, /view=requirements#sample/);
+  state.post = () => view(bases);
+  await press('本文を消す');
+  assert.equal(state.sent[0].item, 'requirements');
+  assert.match(box.textContent, /固定した本文を消しました。同じ文は、仕様書、要件の一覧の記録/);
+});

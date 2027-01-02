@@ -52,3 +52,17 @@ test('進み具合を除き、題名と作業内容が変わると照合値が�
   assert.notEqual(contentOf(task), contentOf({ ...task, title: '帳票' }));
   assert.notEqual(contentOf(task), contentOf({ ...task, description: '補足' }));
 });
+
+test('タスクと設計書の結び付けを混ぜず、読めない記録は消さずに数える', () => {
+  const project = { requirementLinks: [{ broken: true }] };
+  saveLink({}, project, { requirement, targetId: task.id, task, status: 'linked' });
+  saveLink({}, project, {
+    ...{ requirement, targetId: 'DESIGN-1', column: 'design', content: 'b', status: 'excluded' },
+  });
+  assert.deepEqual([...readLinks(project).of('REQ-1').keys()], [task.id]);
+  const designs = readLinks(project, 'design');
+  assert.deepEqual([...designs.of('REQ-1').keys()], ['DESIGN-1']);
+  assert.equal(designs.of('REQ-1').get('DESIGN-1').content, 'b');
+  assert.deepEqual([designs.unreadable, project.requirementLinks.length], [1, 3]);
+  assert.deepEqual([...linkedRequirements(project)], ['REQ-1']);
+});

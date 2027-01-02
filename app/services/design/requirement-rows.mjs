@@ -18,13 +18,17 @@ const normal = (text) => text.normalize('NFKC');
 // 番号のように見えるが、規格や方式の名前であるもの。
 const standards =
   /^(?:UTF|SHA|MD|ISO|IEC|JIS|RFC|IEEE|AES|RSA|DES|HTTP|TLS|SSL|CP|WINDOWS|SHIFT|EUC|UTC|GMT|WCAG|ECMA|ES|USB|COVID)(?![A-Z])/i;
-const codeHead =
-  /^[[【(*]{0,3}((?:[A-Z]+[-_])*[A-Z]+[-_]?\d+(?:[-_.]\d+)*|要件[-ー]?\d+)[\])】*]{0,3}(?=[\s:、,/]|$)/i;
+const letterCode = '(?:[A-Z]+[-_])*[A-Z]+[-_]?\\d+(?:[-_.]\\d+)*';
+const wordCode = '要件[-ー]?\\d+';
+const codeHead = new RegExp(
+  '^[[【(*]{0,3}(' + letterCode + '|' + wordCode + ')[\\])】*]{0,3}(?=[\\s:、,/]|$)',
+  'i',
+);
+// 「A4」「MP3」などと区別するため、区切りのない番号は3桁以上とする。
+const isCode = (code) => !standards.test(code) && /[-_ー]|\d{3}|^要件/.test(code);
 function codeOf(text) {
   const code = codeHead.exec(normal(text.slice(0, 80)))?.[1];
-  if (!code || standards.test(code)) return null;
-  // 「A4」「MP3」などと区別するため、区切りのない番号は3桁以上とする。
-  return /[-_ー]|\d{3}|^要件/.test(code) ? code : null;
+  return code && isCode(code) ? code : null;
 }
 // 行頭の番号と、残りの文。引き継ぎ先を探す手がかりだけに使い、変更の判定には使わない。
 function splitHead(text) {
@@ -38,6 +42,29 @@ function splitHead(text) {
 export const bodyOf = (text) => splitHead(text).body;
 const valueUnit =
   /^(?:[%℃°]|[a-z]{1,3}(?![a-z])|[秒分時日週月年件円人個回本台倍行割点枚度]|か月|文字|ページ|以[上下内]|未満|まで|ミリ|キロ|メガ|ギガ)/i;
+// 文の途中にある番号を、行頭の番号と同じ形で、大文字にそろえて返す。設計書の本文から要件の番号を
+// 探すために使う。「R-12」を「R-1」と、「R-1.5」を「R-1」と読まないよう、前後の続きまで確かめる。
+const codeInText = new RegExp(
+  '(?<![A-Za-z0-9_]|[A-Za-z0-9]-)(?:' +
+    letterCode +
+    ')(?![A-Za-z0-9_]|[-.][A-Za-z0-9])|(?<!\\p{Script=Han})' +
+    wordCode +
+    '(?![A-Za-z0-9_]|[-.][A-Za-z0-9])',
+  'giu',
+);
+const addresses = /(?<![a-z\d+.-])[a-z][a-z\d+.-]{1,20}:\/\/[^\s「」（）]+/gi;
+export function codesIn(text) {
+  // 番号に続く丸数字や上付きの数字は、正規化すると番号の一部に見えるため、先に外す。
+  const full = normal(text.replace(/\p{No}/gu, ' ').replace(addresses, ' '));
+  const found = new Set();
+  for (const { 0: code, index } of full.matchAll(codeInText)) {
+    const rest = full.slice(index + code.length, index + code.length + 8);
+    // 「要件3件」「要件5つ」は件数。
+    if (/^要件/.test(code) && (valueUnit.test(rest) || rest.startsWith('つ'))) continue;
+    if (isCode(code)) found.add(code.toUpperCase());
+  }
+  return [...found];
+}
 // 行頭が、値ではなく番号とはっきり分かるかを返す関数を作る。まとめて引き継ぐ対象を選ぶために使う。
 // 「REQ-1」「(1)」「①」「#1」と、ID の列の数は番号とみなす。「1.1」「1-2」は値と同じ形なので、
 // 隣の番号の行がほかにあり、同じ番号の行がないときだけにする。「12 桁」などの数だけの行頭は含めない。

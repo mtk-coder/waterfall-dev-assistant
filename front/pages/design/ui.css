@@ -314,3 +314,73 @@ body:not([data-view='baselines']) #baselines {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* 設計書で扱う要件を選ぶ欄 */
+#requirement-links details {
+  margin-top: 18px;
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+}
+#requirement-links small {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+}
+#requirement-links .attention {
+  color: #ffda92;
+}
+#requirement-links .actions {
+  margin: 12px 0;
+}
+#requirement-links .actions label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+#requirement-links :is(select, input[type='search']) {
+  max-width: 100%;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #0c121a;
+  color: var(--text);
+  font: inherit;
+}
+.requirement-choices {
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
+}
+.requirement-choices > li {
+  margin: 8px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.requirement-choices .requirement-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.requirement-check {
+  display: grid;
+  grid-template-columns: auto minmax(3rem, auto) minmax(0, 1fr);
+  align-items: baseline;
+  gap: 10px;
+  cursor: pointer;
+}
+.requirement-check input {
+  width: 1.1em;
+  height: 1.1em;
+  accent-color: var(--accent);
+}
+.requirement-choices select {
+  display: block;
+  margin-top: 8px;
+}
+.requirement-result:not(:empty) {
+  margin: 12px 0;
+  padding: 8px 12px;
+  border-left: 3px solid var(--accent);
+  scroll-margin: 6rem 0 2rem;
+}

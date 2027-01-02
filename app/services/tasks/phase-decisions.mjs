@@ -221,6 +221,12 @@ function states({ rows, runs }) {
 }
 const sorted = (entries, value) => JSON.stringify(entries.map(value).sort());
 
+// 状態が同じ根拠でも比べる中身（basis の found と items）の呼び名。
+const basisNames = {
+  scan: ['指摘候補', '検査表の項目'],
+  requirementDesign: ['設計のない要件か、確かめる要件', '確定した要件'],
+};
+const namesOf = ([{ kind }]) => basisNames[kind] ?? ['不適合の項目', '観点表の項目'];
 // 状態が同じ根拠の、不適合・指摘と、観点表・検査表の項目の違い。
 function basisChanges(a, b) {
   const texts = new Set();
@@ -237,7 +243,7 @@ function basisChanges(a, b) {
     if (sorted(old, (row) => row.basis.found) === sorted(next, (row) => row.basis.found)) continue;
     const [from, to] = [old, next].map((rows) => rows.reduce((sum, r) => sum + r.basis.count, 0));
     texts.add(
-      (next[0].kind === 'scan' ? '指摘候補' : '不適合の項目') +
+      namesOf(next)[0] +
         'が変わりました' +
         (from === to ? '' : '（' + from + '件 → ' + to + '件）'),
     );
@@ -246,7 +252,7 @@ function basisChanges(a, b) {
   for (const [old, next] of both((row) => JSON.stringify([row.kind, row.related]))) {
     const known = new Set(old.map((row) => row.basis.items));
     if (next.some((row) => !known.has(row.basis.items)))
-      texts.add((next[0].kind === 'scan' ? '検査表' : '観点表') + 'の項目が変わりました');
+      texts.add(namesOf(next)[1] + 'が変わりました');
   }
   return [...texts];
 }
@@ -522,7 +528,7 @@ function fix(db, project, materials, { title, revision }, keep) {
   const { revision: now, ids } = fixable(project, materials);
   if (revision !== now)
     throw new Error(
-      '表示した後に、基準の版に残す資料か非機能要件が変わりました。根拠を確認し直してから記録してください。',
+      '表示した後に、基準の版に残す資料、非機能要件、要件の一覧のどれかが変わりました。根拠を確認し直してから記録してください。',
     );
   return createBaseline(db, project, { title, revision, ids }, keep).id;
 }
