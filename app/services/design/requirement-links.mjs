@@ -1,11 +1,12 @@
 import { digest } from '../../core/patch.mjs';
 import { readName } from '../projects/signoffs.mjs';
 
-// 要件とタスクの結び付けのうち、人が決めた分だけを案件の requirementLinks に残す。自動の分は
+// 要件と、タスクか設計書の結び付けのうち、人が決めた分だけを案件の requirementLinks に残す。自動の分は
 // 表示のたびに計算する。文や題名は写さず、決めた時の照合値だけを持つ。
 // linked は結び付けた、excluded は関係がないと決めた、cleared は取り消した状態。
 const statuses = ['linked', 'excluded', 'cleared'];
-const column = 'task';
+// task はタスク、design は設計書。
+const columns = ['task', 'design'];
 
 const isText = (value) => typeof value === 'string';
 // 欄が配列でなくても、読めない記録として残す。
@@ -17,16 +18,16 @@ const readable = (row) =>
   [row.requirementId, row.column, row.targetId, row.digest, row.content].every(isText) &&
   statuses.includes(row.status) &&
   Array.isArray(row.history);
-const isTask = (row) => readable(row) && row.column === column;
 
 // 結び付けた後に、タスクの内容が変わったかを確かめる値。
 export const contentOf = ({ title, description = '' }) =>
   digest(JSON.stringify([title, description]));
 
-export function readLinks(project) {
+export function readLinks(project, column = columns[0]) {
   const all = saved(project);
   const byRequirement = new Map();
-  for (const row of all.filter(isTask)) {
+  for (const row of all) {
+    if (!readable(row) || row.column !== column) continue;
     if (!byRequirement.has(row.requirementId)) byRequirement.set(row.requirementId, new Map());
     byRequirement.get(row.requirementId).set(row.targetId, row);
   }
@@ -44,15 +45,24 @@ export const linkedRequirements = (project) =>
       .map(({ requirementId }) => requirementId),
   );
 
-// 決めた時の要件の文とタスクの内容を、照合値で残す。ほかの記録には触れない。
-export function saveLink(db, project, { requirement, targetId, task, status }) {
+// 決めた時の要件の文と、タスクか設計書の内容を、照合値で残す。ほかの記録には触れない。
+// content は設計書の本文の照合値。設計書は直しながら使うため、本文が変わっても確かめ直しは求めない。
+export function saveLink(
+  db,
+  project,
+  { requirement, targetId, task, status, column = columns[0], content },
+) {
   const rows = saved(project);
   const old = rows.findLast(
-    (row) => isTask(row) && row.requirementId === requirement.id && row.targetId === targetId,
+    (row) =>
+      readable(row) &&
+      row.column === column &&
+      row.requirementId === requirement.id &&
+      row.targetId === targetId,
   );
   const proof = {
     digest: requirement.digest,
-    content: task ? contentOf(task) : (old?.content ?? ''),
+    content: content ?? (task ? contentOf(task) : (old?.content ?? '')),
   };
   const next = {
     ...old,

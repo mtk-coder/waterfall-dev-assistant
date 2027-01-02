@@ -47,8 +47,8 @@ JSON に projectId と action を指定する。登録と更新は保存後の�
 
 [基準の版](../features/baselines.md)は `/api/baselines` で扱う。projectId が作業中の案件と違えば HTTP 409。JSON は 128 KiB まで。通常起動だけで使える。
 
-- `GET ?projectId=p` は `{materials, baselines, signer, unreadable, unsound, titleLimit, reasonLimit}` を返す。本文は含まない。materials は固定できる資料の `rows` と、表示した内容の照合値 `revision`。baselines は新しい順で、items と nonfunctional の各行に state（same、changed、deleted、unknown。解除済みは null）、no、kept（本文が残っているか）を付ける。added は基準の後に追加した資料（damaged なら、固定したか分からない資料）、others は選ばなかった資料、current は比較の相手、damaged は記録の一部を読めないこと、unreadable は一覧に出せない記録の件数、unsound は使う版を読めない記録の件数（unreadable も含む）。
-- `GET ?projectId=p&id=基準の版のID&item=資料ID` は固定した1件の `{state, no, body, changes, partial}` を返す。非機能要件の item は `nonfunctional`。changes は変更ありのときだけ付く。本文がなければ body は null で、erased と reason を付ける。削除した資料と非機能要件には、消すときに渡す `erase`（`{baselines, uses, same, unclear, confirmation}`）を付ける。same は今の非機能要件の入力と同じこと、unclear は同じ本文を使うか分からない、ほかの記録の件数。
+- `GET ?projectId=p` は `{materials, baselines, signer, unreadable, unsound, titleLimit, reasonLimit}` を返す。本文は含まない。materials は固定できる資料の `rows` と、表示した内容の照合値 `revision`。baselines は新しい順で、items と nonfunctional、requirements の各行に state（same、changed、deleted、unknown。解除済みは null）、no、kept（本文が残っているか）を付ける。added は基準の後に追加した資料（damaged なら、固定したか分からない資料）、others は選ばなかった資料、current は比較の相手、damaged は記録の一部を読めないこと、unreadable は一覧に出せない記録の件数、requirements は要件の一覧を残す前の基準の版では null、withoutRequirements は要件の一覧を示さなくてよいこと、unsound は使う版を読めない記録の件数（unreadable も含む）。
+- `GET ?projectId=p&id=基準の版のID&item=資料ID` は固定した1件の `{state, no, body, changes, partial}` を返す。非機能要件の item は `nonfunctional`、要件の一覧は `requirements`。changes は変更ありのときだけ付く。本文がなければ body は null で、erased と reason を付ける。削除した資料、非機能要件、要件の一覧には、消すときに渡す `erase`（`{baselines, uses, same, unclear, confirmation}`）を付ける。same は今の非機能要件の入力か要件の一覧と同じこと、unclear は同じ本文を使うか分からない、ほかの記録の件数。
 - 一覧の応答の `required` は[必要な資料](../features/baselines.md#必要な資料の一覧)の `{phases, rows, unreadable, titleLimit, countLimit}`。rows の各行は id、phase、title、documentId、state、reason（直し方の案内があれば advice も）と、表示した内容の照合値 revision を持つ。
 
 | POST の action | 入力 | 動作 |
@@ -62,6 +62,11 @@ JSON に projectId と action を指定する。登録と更新は保存後の�
 応答は `done`（対象の ID）と、更新後の一覧。
 
 ## 変更要求
+
+[設計書で扱う要件](../features/design-check.md#設計書で扱う要件)は `/api/requirements/designs` で扱う。projectId が作業中の案件と違えば HTTP 409。JSON は 1 MiB まで。通常起動だけで使える。
+
+- `GET ?projectId=p&designId=設計書ID` は `{designId, version, shown, signer, unreadable, specs, started, elsewhere, rows}` を返す。version は設計書の本文の版、shown は示した要件と対応の照合値、started は案件に確定した要件があること、elsewhere は出典にない仕様書の要件の番号。rows の各行は id、number、specId、text（300文字まで）、chosen（扱う true、扱わない false、確かめていない null）、kind（automatic、manual、unsure、excluded、なければ null）、lines（本文の行番号）を持ち、あれば reason、blocked（要件の文を先に確かめる）、signed を付ける。
+- `POST {projectId, designId, seen, shown, choices}` は変えた要件だけの `choices`（`{要件の ID: 真偽値}`）を保存し、GET と同じ形を返す。seen は画面に出ていた本文の版。seen か shown が今と違えば HTTP 409 とし、何も保存しない。
 
 [変更要求](../features/ledger.md)は `/api/ledger` で扱う。projectId が作業中の案件と違えば HTTP 409。JSON は 1 MiB まで。通常起動だけで使える。
 

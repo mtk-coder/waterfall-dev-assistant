@@ -199,6 +199,7 @@ test('判定と基準の版は、どの保存が失敗しても片方だけを�
   const baseline = () => ({ title: '設計の合意', revision: get().baseline.revision });
   for (const [table, when] of [
     ['versions', "WHEN NEW.item='NONFUNCTIONAL'"],
+    ['versions', "WHEN NEW.item='REQUIREMENTS'"],
     ['versions', "WHEN NEW.item LIKE 'GATE-%'"],
     ['registry', ''],
   ]) {
@@ -249,7 +250,7 @@ test('別のサーバーが先に資料を変えたり同じ工程を判定し�
   save({ action: 'update', id: spec.id, content: '断る' });
   // テストの根拠には出ない仕様書の変更でも、見ていない内容を固定しない。
   assert.equal(phase('test').shown, old.shown);
-  assert.throws(() => send(servers[0], { phase: 'test', ...old }), /基準の版に残す資料か/);
+  assert.throws(() => send(servers[0], { phase: 'test', ...old }), /基準の版に残す資料/);
   assert.deepEqual(counts(), [0, 0]);
   const same = shown();
   send(servers[0], { phase: 'test', ...same });

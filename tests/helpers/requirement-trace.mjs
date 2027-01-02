@@ -109,12 +109,12 @@ export function requirementCase(
       );
     return run;
   }
-  const design = (specs) =>
+  const design = (specs, content = '設計の本文') =>
     save({
       action: 'create',
       type: 'DESIGN',
       title: '貸出の設計',
-      content: '設計の本文',
+      content,
       sourceIds: specs.map(({ id }) => id),
     });
   function test(row, doc, actual = 2) {
@@ -161,12 +161,17 @@ export function requirementCase(
   }
   const view = (planId) => requirementOverview(project, planId);
   const detail = (row, planId = '') => requirementDetail(project, planId, row.id);
+  const designOf = (text) => {
+    const { id } = requirement(text);
+    return view().specs.flatMap(({ rows }) => rows).find((one) => one.id === id).cells.design.state;
+  };
+  // 設計を除く、タスクから先の状態。
   const states = (text, planId) => {
     const { id } = requirement(text);
     const row = view(planId)
       .specs.flatMap(({ rows }) => rows)
       .find((one) => one.id === id);
-    return Object.values(row.cells).map(({ state }) => state);
+    return Object.entries(row.cells).flatMap(([key, { state }]) => (key === 'design' ? [] : [state]));
   };
   function link(row, task, action = 'link', planId = '') {
     const { linkedTasks, missingTasks, choices } = detail(row, planId);
@@ -179,6 +184,6 @@ export function requirementCase(
   }
   return {
     ...{ db, project, save, write, rewrite, list, edit, confirm, requirement, taskOf, change },
-    ...{ review, design, test, handmade, view, detail, states, link, trace },
+    ...{ review, design, test, handmade, view, detail, states, designOf, link, trace },
   };
 }

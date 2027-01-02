@@ -238,7 +238,9 @@ test('結び付けが保存できなければ入力を残し、結果が分か�
     id: 'TASK-x', title: '画面', planId: 'PLAN-x', plan: '計画', numbers: [], reason: '手で作ったタスクです。', revision, history: [],
   });
   const detail = (more) => ({
-    ...row, specId: 'SPEC-a', reason: null, linkedTasks: [], missingTasks: [], shared: [], choices: [choice('old')], ...more,
+    ...row, specId: 'SPEC-a', reason: null, linkedTasks: [], designs: [],
+  lostDesigns: [],
+  missingTasks: [], shared: [], choices: [choice('old')], ...more,
   });
   const linked = {
     id: 'TASK-x', title: '画面', planId: 'PLAN-x', plan: '計画', kind: 'manual', state: '不足', stateReason: '未完了',
@@ -321,7 +323,9 @@ test('見ている間に取り下げられた要件は、読み込み直すと�
       ? Response.json({
           projectId: 'p',
           signer: '田中',
-          detail: { ...row, specId: 'SPEC-a', linkedTasks: [], missingTasks: [], shared: [], choices: [] },
+          detail: { ...row, specId: 'SPEC-a', linkedTasks: [], designs: [],
+  lostDesigns: [],
+  missingTasks: [], shared: [], choices: [] },
         })
       : Response.json(gone, { status: 409 });
   };
@@ -362,4 +366,43 @@ test('最後の要件が取り下げられたら、対応表の上で知らせ�
   await wait();
   assert.equal(document.querySelector('.requirement-open'), null);
   assert.match(document.activeElement.textContent, /R-1は、確定した要件の一覧からなくなりました/);
+});
+
+test('要件の設計書を、対応の理由と開く先と一緒に示し、合格の数え方と混ぜない', async (t) => {
+  const { document, wait } = await open(t, 'designs', (query) => {
+    const row = requirement(1, { waitingDesigns: 1, doubt: true });
+    if (!query.get('requirementId')) return Response.json(overview([row]));
+    const design = (id, kind, more) => ({ id, title: '<img>' + id, kind, lines: [], history: [], ...more });
+    return Response.json({
+      signer: null,
+      detail: {
+        ...{ ...row, specId: 'SPEC-a', reason: null, linkedTasks: [], missingTasks: [], choices: [], shared: [] },
+        designs: [
+          design('DESIGN-1', 'automatic', { lines: [3] }),
+          design('DESIGN-2', 'unsure', { reason: '「別途」があります。' }),
+          design('DESIGN-3', 'excluded'),
+        ],
+        lostDesigns: [
+          { id: 'DESIGN-4', title: '移した設計' },
+          { id: 'DESIGN-5', title: null },
+        ],
+      },
+    });
+  });
+  document.querySelector('.requirement-open').click();
+  const item = document.querySelector('.requirement-item');
+  assert.match(item.querySelector('summary').textContent, /確かめる設計書 1件/);
+  item.open = true;
+  item.ontoggle?.();
+  await wait();
+  const body = item.querySelector('.requirement-body');
+  const rows = [...body.querySelector('ul').children].map((li) => li.textContent);
+  assert.match(rows[0], /本文の番号から自動で対応.*本文の3行/);
+  assert.match(rows[1], /確認が必要「別途」があります。確かめるまで「設計あり」と示しません/);
+  assert.match(rows[2], /扱わない/);
+  assert.match(rows[3], /今はこの仕様書を出典にしていません.*移した設計/);
+  assert.match(rows[4], /削除されています。DESIGN-5/);
+  assert.equal(body.querySelector('img'), null);
+  const url = new URL(body.querySelector('a').href);
+  assert.equal(url.pathname + url.search + url.hash, '/design?view=documents&document=DESIGN-1#synthetic');
 });

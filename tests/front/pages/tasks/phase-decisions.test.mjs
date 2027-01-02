@@ -214,7 +214,7 @@ test('選んだときだけ、判定と同時に基準の版を残し、断ら�
   const problem = () => get('phase-form-design').querySelector('[role=alert]').textContent;
   get('phase-decide-design').click();
   assert.deepEqual([check().checked, name().hidden, phases.dirty()], [false, true, false]);
-  assert.match(field('-note').textContent, /今の資料 3件と非機能要件を/);
+  assert.match(field('-note').textContent, /今の資料 3件と、非機能要件、確定した要件の一覧を/);
   check().click();
   assert.deepEqual([name().hidden, name().value], [false, '設計 2027-01-02']);
   write('design', '了承');

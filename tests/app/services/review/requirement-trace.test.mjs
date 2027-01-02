@@ -37,6 +37,35 @@ test('5要件のうち1件だけを実装すると、残り4件は未実施と�
   assert.equal(found.unbound, 0);
 });
 
+test('5要件のうち1件だけを扱う設計書では、残り4件が設計なしと出る', () => {
+  const app = requirementCase();
+  const spec = app.write(fiveRows);
+  app.confirm(spec);
+  const doc = app.design([spec], 'R-2 の検索画面を示す。');
+  const rows = () => app.view().specs[0].rows;
+  assert.deepEqual(
+    rows().map(({ cells }) => [cells.design.state, cells.design.missing]),
+    [
+      ['なし', true],
+      ['あり', false],
+      ['なし', true],
+      ['なし', true],
+      ['なし', true],
+    ],
+  );
+  // 設計書の対応は、タスクから先の状態を変えない。
+  assert.deepEqual(app.states('検索'), none);
+  const { designs } = app.detail(app.requirement('検索'));
+  assert.deepEqual(designs, [
+    { id: doc.id, title: '貸出の設計', kind: 'automatic', lines: [1], history: [] },
+  ]);
+  // 確かめる設計書がある要件は、タスクの状態を変えずに「要再確認」で絞り込める。
+  doc.content = 'R-2 は対象外とする。';
+  const [, row] = rows();
+  assert.deepEqual([row.cells.design.state, row.doubt, row.waitingDesigns], ['要再確認', true, 1]);
+  assert.deepEqual(app.states('検索'), none);
+});
+
 test('結び付けは、対応表・工程確認・check_traceability の結果と、ほかの記録を変えない', () => {
   const app = requirementCase();
   const spec = app.write(fiveRows);
@@ -582,7 +611,8 @@ test('値の列の行のタスクを、値がない同じ文の要件の結果�
   assert.equal(task.kind, 'unsure');
   assert.match(task.reason, /番号か値か/);
   const { cells } = app.view().specs[0].rows.find(({ id }) => id === row.id);
-  for (const { state } of Object.values(cells)) assert.equal(state, '要再確認');
+  for (const [key, { state }] of Object.entries(cells))
+    assert.equal(state, key === 'design' ? 'なし' : '要再確認');
   // 値の行だった要件の側にも、確かめるタスクとして残る。
   assert.equal(app.detail(app.requirement('5 / 貸出')).linkedTasks[0].kind, 'unsure');
   app.link(row, task, 'exclude');
@@ -619,6 +649,19 @@ function changedShapes(make) {
     assert.equal(['反映済み', '部分'].includes(cells.implementation.state), !old && number, name);
   }
 }
+
+test('確定する前に表の見出しだけを変えたときは、行がないとせず、読み方が変わったと示す', () => {
+  const app = requirementCase();
+  const spec = app.write(limits(['5 | 貸出できる冊数']));
+  const task = app.taskOf('| 5');
+  app.rewrite(spec, limits(['5 | 貸出できる冊数'], 'No'));
+  app.confirm(spec);
+  const reason = () => app.view().specs[0].unboundTasks.find(({ id }) => id === task.id).reason;
+  assert.match(reason(), /^表の見出しが変わり/);
+  app.rewrite(spec, '- 別の要件\n');
+  app.confirm(spec);
+  assert.match(reason(), /今の仕様書にありません/);
+});
 
 test('番号の列の行は、番号がずれても、箇条書きに直しても確認を求めない', () => {
   const app = requirementCase();

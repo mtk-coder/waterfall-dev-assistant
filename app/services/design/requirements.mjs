@@ -21,7 +21,7 @@ const list = (value) => (Array.isArray(value) ? value : []);
 const upper = (value) => value.toUpperCase();
 
 // 欄が配列でなくても、読めない記録として残す。
-const savedRows = (project) =>
+export const savedRequirements = (project) =>
   project.requirements === undefined ? [] : [project.requirements].flat();
 const readable = (row) =>
   isRecord(row) &&
@@ -186,7 +186,7 @@ function nearby(rows, { found, free }) {
 // 案件の仕様書と、要件だけが残る削除済みの仕様書。
 export function readSpecs(project) {
   const linked = linkedRequirements(project);
-  const saved = savedRows(project).filter(readable);
+  const saved = savedRequirements(project).filter(readable);
   const rows = Map.groupBy(saved, (row) => row.specId);
   const specs = list(project.documents)
     .filter((doc) => doc?.type === 'SPEC')
@@ -310,7 +310,7 @@ function rowView(spec, row) {
 
 // 候補は表示のたびに計算し、保存しない。specId がなければ最初の仕様書を示す。
 export function overview(db, project, specId) {
-  const saved = savedRows(project);
+  const saved = savedRequirements(project);
   const specs = readSpecs(project);
   const spec = specId ? specs.find(({ id }) => id === specId) : specs[0];
   if (specId && !spec) throw new Error('仕様書が見つかりません。一覧から選び直してください。');
@@ -395,7 +395,7 @@ const again = () => new Error('対象を確かめて、選び直してくださ�
 // 仕様書の番号を使い、なければ連番を付ける。使った番号は、取り下げた後も別の要件に付けない。
 function numbering(project, specs) {
   const used = new Set(
-    savedRows(project)
+    savedRequirements(project)
       .filter((row) => isText(row?.number))
       .map((row) => upper(row.number)),
   );
@@ -589,5 +589,5 @@ export function editRequirements(db, project, input) {
     stamp: (action, more) => ({ action, at, name, spec: source, ...more }),
   });
   const own = new Set(spec.rows);
-  project.requirements = [...savedRows(project).filter((row) => !own.has(row)), ...rows];
+  project.requirements = [...savedRequirements(project).filter((row) => !own.has(row)), ...rows];
 }

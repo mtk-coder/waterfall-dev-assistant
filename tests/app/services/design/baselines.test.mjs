@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { soundBaseline } from '../../../../app/core/baselines.mjs';
+import { fixedDigest, soundBaseline } from '../../../../app/core/baselines.mjs';
 import { textVersion } from '../../../../app/core/version.mjs';
 import { findSecrets } from '../../../../app/services/projects/backup.mjs';
+import { editRequirements, overview as listRequirements } from '../../../../app/services/design/requirements.mjs';
 import { editNonfunctional } from '../../../../app/services/design/nonfunctional.mjs';
 import {
   compareFixed,
@@ -249,4 +250,53 @@ test('本文を消す前に、今の入力と同じかと、使い道を確か�
   assert.equal(view().baselines.length, 1);
   project.documents.shift();
   assert.equal(erase('SPEC-1').same, false);
+});
+
+const confirmAll = (db, project) => {
+  const { candidates, shown } = listRequirements(db, project, 'SPEC-1');
+  const confirm = candidates.map(({ key }) => key);
+  editRequirements(db, project, { action: 'confirm', specId: 'SPEC-1', shown, confirm, exclude: [] });
+};
+test('固定した時の要件の一覧を残し、後の変更と比べる', () => {
+  const { project, db, kept, view, create } = sample();
+  project.documents[0].content = '- 登録\n- 検索\n';
+  // 確定していない案件では、行を出さない。
+  create('確定前');
+  assert.deepEqual([view().baselines[0].withoutRequirements, view().baselines[0].requirements.state], [true, 'same']);
+  const old = view().materials.revision;
+  confirmAll(db, project);
+  assert.throws(() => create('表示後の変更', { revision: old }), /要件の一覧のどれかが変わりました/);
+  const row = (title) => view().baselines.find((item) => item.title === title);
+  assert.deepEqual([row('確定前').withoutRequirements, row('確定前').requirements.state], [false, 'changed']);
+  const made = create('合意');
+  const text = kept.at(-1)[1].find(({ item }) => item === 'REQUIREMENTS').content;
+  assert.match(text, /^仕様書「受付」（SPEC-1）\n\nR-1\u3000確定\n {2}登録\n {2}ID\u3000REQ-[^\n]+\n {2}設計書\u3000なし/);
+  assert.equal(made.texts.requirements.version, textVersion(text));
+  assert.doesNotMatch(JSON.stringify(project.baselines), /登録/, '要件の文は案件の記録に写さない');
+  assert.deepEqual([row('合意').requirements.state, row('合意').withoutRequirements], ['same', false]);
+  const { shown, confirmed } = listRequirements(db, project, 'SPEC-1');
+  editRequirements(db, project, { action: 'withdraw', specId: 'SPEC-1', shown, id: confirmed[0].id });
+  assert.equal(row('合意').requirements.state, 'changed');
+  const fixed = fixedItem(project, made.id, 'requirements');
+  assert.deepEqual([fixed.item, fixed.state, fixed.same], ['REQUIREMENTS', 'changed', false]);
+  const compared = compareFixed(fixed, { no: 1, body: text }, []);
+  assert.ok(compared.changes.some((line) => /取り下げ/.test(line.text)));
+  assert.deepEqual(compared.erase.baselines, ['合意']);
+});
+
+test('要件の一覧を残す前に固定した基準の版は、そのまま開け、変更と示さない', () => {
+  const { project, db, view, create } = sample();
+  const made = create('以前の版');
+  // 要件の一覧を残す前のアプリの記録。
+  delete made.texts.requirements;
+  made.fixed = fixedDigest(made);
+  assert.equal(soundBaseline(made), true);
+  const row = () => view().baselines[0];
+  assert.deepEqual([row().requirements, row().withoutRequirements, row().damaged], [null, true, false]);
+  confirmAll(db, project);
+  assert.deepEqual([row().requirements, row().withoutRequirements], [null, false]);
+  assert.equal(row().nonfunctional.state, 'same');
+  assert.throws(() => fixedItem(project, made.id, 'requirements'), /残っていません/);
+  releaseBaseline(db, project, { id: made.id, reason: '作り直す' });
+  assert.equal(row().requirements, null);
 });

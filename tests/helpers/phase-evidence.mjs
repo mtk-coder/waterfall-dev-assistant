@@ -48,6 +48,13 @@ export const evidenceRecord = {
     そのまま: 'なし',
     仕様書だけ: '不足 SPEC-a',
   },
+  requirementDesign: {
+    番号: 1,
+    そのまま: 'なし',
+    要件に設計なし: '不足 SPEC-a 1 390f 8d22',
+    要件に設計あり: '確認済み SPEC-a 0 390f 4f53',
+    要件の文の変更: '要再確認 SPEC-a 1 b6b4 dd4f',
+  },
   plan: {
     番号: 1,
     そのまま: '確認済み PLAN-a',

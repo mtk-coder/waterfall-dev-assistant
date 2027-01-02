@@ -333,7 +333,7 @@ th .requirement-open {
 }
 .requirement-panel .requirement-item > summary {
   display: grid;
-  grid-template-columns: 1rem 5rem minmax(0, 1fr) repeat(4, 6rem);
+  grid-template-columns: 1rem 5rem minmax(0, 1fr) repeat(5, 5.4rem);
   align-items: baseline;
   gap: 0.6rem;
   padding: 0.5rem 0.2rem;
@@ -396,7 +396,7 @@ th .requirement-open {
     flex-wrap: wrap;
   }
 }
-@media (max-width: 700px) {
+@media (max-width: 860px) {
   .requirement-panel .requirement-item > summary {
     grid-template-columns: 1rem auto minmax(0, 1fr);
   }

@@ -5,6 +5,7 @@ import { current, replacementKey, selectionConditions } from '../testing/current
 import { digest } from '../../core/patch.mjs';
 import { nonfunctionalEvidence } from '../design/nonfunctional.mjs';
 import { requiredEvidence } from '../design/required-materials.mjs';
+import { requirementEvidence } from '../design/requirement-designs.mjs';
 import { designChecks } from '../design/spec-checks.mjs';
 
 const labels = ['失敗', '古い結果', '要再確認', '不足', '未確認', '確認済み'];
@@ -155,6 +156,7 @@ export const evidenceKinds = {
   specCheck: { phase: '設計', method: 1, name: '設計書で確認した仕様の版' },
   designReview: { phase: '設計', method: 1, name: '設計レビュー' },
   designLink: { phase: '設計', method: 1, name: '仕様に対応する設計' },
+  requirementDesign: { phase: '設計', method: 1, name: '要件に対応する設計書' },
   plan: { phase: '実装計画', method: 1, name: '実装計画' },
   planLink: { phase: '実装計画', method: 1, name: '仕様に対応する計画' },
   task: { phase: 'タスク', method: 1, name: 'タスクの状態' },
@@ -174,6 +176,7 @@ export const evidenceKinds = {
 };
 
 // 状態だけでは分からない中身。items は観点表・検査表の項目、found は不適合の項目か指摘の照合値。
+// 要件に対応する設計書では、items が確定した要件、found が設計のない要件と確かめる要件。
 // 並び順、名前、理由と、承認でずれる指摘の行番号は含めない。同じ項目とパスの指摘は件数も含める。
 const basisOf = (items, found) => {
   const mark = (rows) =>
@@ -217,7 +220,7 @@ export const taskJudgeOf = (project) =>
 // 問題の大きい順に並べた、根拠の状態。
 export const evidenceStates = labels;
 
-// 非機能要件と必要な資料は画面だけに示す。AI へ渡す集計（shared）には加えない。
+// 非機能要件、必要な資料、要件に対応する設計書は画面だけに示す。AI へ渡す集計（shared）には加えない。
 export function phaseGate(project, { shared = false } = {}) {
   const local = (rows) => owned(project, rows);
   const records = local(project.records);
@@ -445,6 +448,13 @@ export function phaseGate(project, { shared = false } = {}) {
         Object.assign(add('nonfunctional', state, reason), {
           href: '/design?view=nonfunctional',
           action: '非機能要件を入力',
+        });
+    if (p.phase === '設計' && !shared)
+      for (const { kind, state, reason, id, items, found } of requirementEvidence(project))
+        Object.assign(add(kind, state, reason, id), {
+          basis: basisOf(items, found),
+          href: '/traceability?view=matrix',
+          action: '要件ごとの設計を見る',
         });
     // 「対象なし」を消さないよう、ほかの根拠の後に足す。
     for (const { kind, state, reason, ids } of required)

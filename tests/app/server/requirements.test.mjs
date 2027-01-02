@@ -163,15 +163,71 @@ test('要件と結び付けを変える処理を読み込むのは、画面の A
   // 対応表は、確定した要件を読むだけ。
   assert.deepEqual(users(/design\/requirements\.mjs|\.\/requirements\.mjs/), [
     'server/requirements.mjs',
+    'services/design/requirement-choices.mjs',
+    'services/design/requirement-designs.mjs',
     'services/review/requirement-trace.mjs',
+  ]);
+  // 設計書との対応も、工程完了チェックと基準の版は読むだけ。
+  assert.deepEqual(users(/requirement-choices\.mjs|saveDesignRequirements/), [
+    'server/requirements.mjs',
+    'services/design/requirement-choices.mjs',
+  ]);
+  assert.deepEqual(users(/requirement-designs\.mjs/), [
+    'services/design/baselines.mjs',
+    'services/design/requirement-choices.mjs',
+    'services/review/requirement-trace.mjs',
+    'services/tasks/phase-gate.mjs',
   ]);
   assert.deepEqual(users(/requirement-trace\.mjs|editRequirementLink/), [
     'server/traceability.mjs',
     'services/review/requirement-trace.mjs',
   ]);
-  assert.deepEqual(users(/requirement-links\.mjs|saveLink/), [
+  assert.deepEqual(users(/saveLink/), [
+    'services/design/requirement-choices.mjs',
     'services/design/requirement-links.mjs',
-    'services/design/requirements.mjs',
     'services/review/requirement-trace.mjs',
   ]);
+});
+
+test('設計書で扱う要件を、別のサーバーの変更と混ぜずに保存し、ほかの結果を古くしない', (t) => {
+  const { c, home, project, projectId, save, spec, get, post, first } = prepare(t);
+  post(first(get()));
+  const doc = save({
+    ...{ action: 'create', type: 'DESIGN', title: '画面', content: 'R-1 の画面', sourceIds: [spec.id] },
+  });
+  const url = (more) =>
+    new URL('http://localhost' + path + '/designs?' + new URLSearchParams({ projectId, ...more }));
+  const read = (target = c) => handle({ c: target, method: 'GET', url: url({ designId: doc.id }) });
+  const write = (body, target = c) =>
+    handle({ c: target, method: 'POST', url: url(), body: { projectId, designId: doc.id, ...body } });
+  const shown = read();
+  assert.deepEqual(
+    shown.rows.map(({ number, chosen }) => [number, chosen]),
+    [
+      ['R-1', true],
+      ['R-2', false],
+      ['R-3', false],
+    ],
+  );
+  const { requirementLinks: none, ...before } = project();
+  assert.equal(none, undefined);
+  const input = { seen: shown.version, shown: shown.shown, choices: { [shown.rows[1].id]: true } };
+  const second = openRegistry(null, home);
+  const saved = write(input, second);
+  assert.deepEqual(saved.rows.map(({ chosen }) => chosen), [true, true, false]);
+  // 応答が届かずに送り直しても、二重には残さない。
+  assert.throws(() => write(input), /保存していません/);
+  const { requirementLinks, ...after } = project();
+  assert.equal(requirementLinks.length, 1);
+  assert.deepEqual(after, before, '資料、索引、設計の確認などには触れない');
+  // 仕様書か設計書を別の画面で変えたら止める。
+  const now = read();
+  save({ action: 'update', id: doc.id, content: 'R-1 と R-3 の画面' });
+  assert.throws(
+    () => write({ seen: now.version, shown: now.shown, choices: { [now.rows[1].id]: false } }),
+    /上書きしないよう/,
+  );
+  assert.throws(() => handle({ c, method: 'GET', url: url({ projectId: 'x', designId: doc.id }) }), /作業中/);
+  assert.throws(() => write({ projectId: 'x' }), /作業中/);
+  assert.equal(project().requirementLinks.length, 1);
 });

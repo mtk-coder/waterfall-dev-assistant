@@ -81,7 +81,13 @@ test('要件ごとの状態を1行で示し、キーボードだけで手作り�
   assert.equal(await page.locator('.requirement-open').count(), 1);
   await toggle.press('Enter');
   assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
-  const states = (number) => item(number).locator('summary .requirement-state').allTextContents();
+  const cells = (number) => item(number).locator('summary .requirement-state').allTextContents();
+  // 設計を除く、タスクから先の状態。本文に番号のない設計書だけでは「設計あり」と示さない。
+  const states = async (number) => {
+    const [design, ...rest] = await cells(number);
+    assert.equal(design, '設計 なし');
+    return rest;
+  };
   assert.deepEqual(await states('R-2'), ['タスク 確認済み', '実装 反映済み', 'レビュー 合格', 'テスト 合格']);
   for (const number of ['R-1', 'R-3', 'R-4', 'R-5'])
     assert.deepEqual(await states(number), [
@@ -93,7 +99,7 @@ test('要件ごとの状態を1行で示し、キーボードだけで手作り�
   await both('requirements');
 
   await page.getByLabel('要件の表示').selectOption({ label: '不足あり' });
-  assert.equal(await page.locator('.requirement-item').count(), 4);
+  assert.equal(await page.locator('.requirement-item').count(), 5);
   const summary = item('R-1').locator(':scope > summary');
   await summary.press('Enter');
   const choices = item('R-1').locator('.requirement-choices > summary');
@@ -151,6 +157,7 @@ test('文が変わった要件は合格と示さず、確かめた結果が届�
   await page.getByRole('button', { name: /^要件 5件/ }).press('Enter');
   const states = () => item('R-3').locator('summary .requirement-state').allTextContents();
   assert.deepEqual(await states(), [
+    '設計 なし',
     'タスク 要再確認',
     '実装 要再確認',
     'レビュー 要再確認',
@@ -166,7 +173,7 @@ test('文が変わった要件は合格と示さず、確かめた結果が届�
   await page.getByRole('button', { name: /^要件 5件/ }).press('Enter');
   await item('R-3').locator(':scope > summary').press('Enter');
   await item('R-3').getByText('前の文から作ったタスクです').waitFor();
-  assert.equal((await states())[1], '実装 未実施');
+  assert.equal((await states())[2], '実装 未実施');
   await both('unsure');
 
   // サーバーには届いたが、応答だけが失われた場合。
@@ -185,7 +192,7 @@ test('文が変わった要件は合格と示さず、確かめた結果が届�
   await item('R-3').getByRole('button', { name: '要件の状態を読み込み直す' }).press('Enter');
   await told('最新の内容にしました');
   await item('R-3').getByText('人が結び付け', { exact: true }).waitFor();
-  assert.equal((await states())[1], '実装 部分');
+  assert.equal((await states())[2], '実装 部分');
   assert.equal(saved().requirementLinks.length, 1);
   assert.deepEqual(errors, []);
 });
@@ -201,7 +208,7 @@ test('共通の確認による失敗を見分け、見ている間に取り下�
   await page.getByText('仕様書 1 / 1件', { exact: false }).waitFor();
   await page.getByRole('button', { name: /^要件 5件/ }).press('Enter');
   const review = (number) =>
-    item(number).locator('summary .requirement-state').nth(2).textContent();
+    item(number).locator('summary .requirement-state').nth(3).textContent();
   assert.equal(await review('R-1'), 'レビュー 失敗');
   assert.equal(await review('R-2'), 'レビュー 失敗仕様書の確認による');
   await both('shared');
