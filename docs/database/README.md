@@ -79,6 +79,8 @@ UML の図は案件の JSON に `umlDiagrams` 配列（id、kind、title、conte
 
 工程の判定は案件の JSON に `phaseDecisions` 配列として足し、根拠の全文は `versions` 表に判定の ID で置く。[項目](../features/phase-decisions.md#保存と利用範囲)を参照。欄がない既存の案件は「未判定」と扱い、表や user_version の変更と移行は不要。以前のアプリもこの欄を残したまま同じ DB を使える。
 
+変更要求は案件の JSON に `changeRequests` 配列として足し、採否を決めた時と直す前後の仕様書の版を、`versions` 表の照合値で指す。[項目](../features/ledger.md#保存と利用範囲)を参照。欄がない既存の案件は「まだない」と扱い、表や user_version の変更と移行は不要。以前のアプリもこの欄を残したまま同じ DB を使える。
+
 確定した要件は案件の JSON に `requirements` 配列として足す。文そのものを残し、`versions` 表の版は参照しない。[項目](../features/requirements.md#保存と利用範囲)を参照。欄がない既存の案件は「まだない」と扱い、表や user_version の変更と移行は不要。以前のアプリもこの欄を残したまま同じ DB を使える。
 
 人が決めた要件とタスクの結び付けは案件の JSON に `requirementLinks` 配列として足す。文は写さず照合値だけを残す。[項目](../features/traceability.md#保存と境界)を参照。欄がない既存の案件は結び付けなしと扱い、表や user_version の変更と移行は不要。以前のアプリもこの欄を残したまま同じ DB を使える。

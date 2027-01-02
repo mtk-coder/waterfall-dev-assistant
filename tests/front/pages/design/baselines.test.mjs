@@ -440,3 +440,37 @@ test('工程確認から移ると、閉じた記録があっても必要な資�
   const { box } = await open(t, data);
   assert.equal(box.querySelector('#required-materials').open, false);
 });
+
+test('固定した後に変わった仕様書に、理由になる変更要求か、記録がないことを示す', async (t) => {
+  const changed = (id, reasons) => item(id, 'changed', { nowNo: 2, reasons });
+  const found = { id: 'CR-a', number: 2, title: '期限', status: 'adopted' };
+  const reasons = (requests, rest, unclear = false) => ({ requests, rest, unclear });
+  const items = [
+    changed('SPEC-1', reasons([found, { ...found, id: 'CR-b', number: 3 }], false)),
+    changed('SPEC-2', reasons([found], true)),
+    changed('SPEC-3', reasons([], true)),
+    changed('SPEC-4', reasons([], true, true)),
+    changed('SPEC-5'),
+    changed(
+      'SPEC-6',
+      reasons(
+        ['open', 'rejected', 'held'].map((status, i) => ({ ...found, number: 7 + i, status })),
+        false,
+      ),
+    ),
+  ];
+  const { box } = await open(t, view([base('BASE-1', { items, current: true })]));
+  const line = (n) => box.querySelector('li[data-item="SPEC-' + n + '"]');
+  assert.match(line(1).textContent, /変更要求 CR-2、CR-3/);
+  assert.doesNotMatch(line(1).textContent, /理由の記録/);
+  const url = new URL(line(1).querySelector('a').href);
+  assert.deepEqual([url.pathname, url.searchParams.get('request')], ['/ledger', 'CR-a']);
+  assert.match(line(2).textContent, /CR-2\sほかに理由の記録がない変更あり/);
+  assert.match(line(3).textContent, /理由の記録なし/);
+  assert.match(line(4).textContent, /読めないため、理由をすべては示せません/);
+  assert.doesNotMatch(line(5).textContent, /理由|変更要求/);
+  assert.match(
+    line(6).textContent,
+    /CR-7（今の採否は未決）、CR-8（今の採否は不採用）、CR-9（今の採否は保留）/,
+  );
+});

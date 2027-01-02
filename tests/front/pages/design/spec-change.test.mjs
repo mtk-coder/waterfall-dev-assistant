@@ -247,3 +247,29 @@ test('比較元に過去の版を選び、確認した版から開いたとき�
   assert.equal(select().value, 'c');
   assert.doesNotThrow(() => mountImpact(root, { type: 'DESIGN' }, 'A', api, () => true)([]));
 });
+
+test('変更要求から開いたときは、直す前の版を比較元にして分析し、設計書へ戻る操作を出さない', async (t) => {
+  const dom = new JSDOM('<div></div>');
+  globalThis.document = dom.window.document;
+  t.after(() => {
+    dom.window.close();
+    delete globalThis.document;
+  });
+  const root = dom.window.document.querySelector('div');
+  const sent = [];
+  const api = async (path, options) => {
+    sent.push(JSON.parse(options.body));
+    return { changes: [], missing: [], targets: [], plans: [] };
+  };
+  const from = { analyze: true, base: { digest: 'abc', label: '直す前の版' } };
+  const doc = { id: 'SPEC-a', type: 'SPEC' };
+  const setRows = mountImpact(root, doc, 'A', api, () => true, from);
+  assert.deepEqual([sent[0].action, sent[0].base], ['analyze', 'abc']);
+  const select = root.querySelector('select');
+  assert.equal(select.selectedOptions[0].textContent, '過去の版（直す前の版）');
+  const version = (no, digest) => ({ no, digest, state: 'kept', saved: null });
+  setRows([version(1, 'abc'), version(2, 'def')]);
+  assert.match(select.selectedOptions[0].textContent, /^第1版.*（直す前の版）$/);
+  assert.equal(root.querySelector('details').open, true);
+  assert.doesNotMatch(root.textContent, /設計書に戻る/);
+});

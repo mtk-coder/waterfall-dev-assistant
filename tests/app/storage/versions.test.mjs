@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { setup } from '../../helpers/review.mjs';
 import * as trace from '../../../app/core/trace.mjs';
 import { fixedDigest } from '../../../app/core/baselines.mjs';
+import { usedDigest } from '../../../app/core/change-requests.mjs';
 import { materialsDigest, textVersion } from '../../../app/core/version.mjs';
 import { saveDocument } from '../../../app/server/design.mjs';
 import { findSecrets } from '../../../app/services/projects/backup.mjs';
@@ -41,6 +42,12 @@ import {
   readProjects,
   updateProjects,
 } from '../../../app/storage/projects.mjs';
+
+// 変更要求の記録のうち、仕様書の版を指す部分。
+const request = (edits, specs = []) => {
+  const row = { id: 'CR-1', number: 1, title: '題名', history: [{ specs }], edits };
+  return { ...row, used: usedDigest(row) };
+};
 
 const module = (path) => new URL('../../../app/' + path, import.meta.url).href;
 
@@ -537,7 +544,7 @@ test('使用中の版と最新の版は、上限を超えていても選ばな�
   edit((p) => {
     p.baselines = [baseline({ id: a.id, version: digests[0] })];
     p.phaseDecisions = [decision({ [a.id]: digests[1] })];
-    p.changeRequests = [{ specId: a.id, before: digests[2], after: null }];
+    p.changeRequests = [request([{ specId: a.id, before: digests[2], after: digests[2] }])];
     p.designChecks = checks(digests[3]);
   });
   assert.deepEqual(choose({ versions: 4 }), ['a4', 'b0', 'b1']);
@@ -565,9 +572,9 @@ test('使用中の版と最新の版は、上限を超えていても選ばな�
     );
     assert.deepEqual(
       change((p) => {
-        p.changeRequests = [{ items: [{ id: a.id, version }] }];
+        p.changeRequests = [request([{ specId: a.id, before: version, after: digests[1] }])];
       }),
-      restB,
+      [],
     );
   }
   // 欄そのものが読めなければ、どの版も消さない。
@@ -714,28 +721,6 @@ test('確認や固定に使った版の参照が読めなければ、その資�
   // どの仕様書の確認か分からなければ、その案件の版を消さない。
   for (const design of [null, 'x', [], {}, { specs: null }, { specs: 'x' }, { specs: [] }])
     assert.deepEqual(choose('designChecks', { 'DESIGN-1': design }), []);
-  for (const key of ['changeRequests']) {
-    for (const record of [
-      { items: [{ id: a.id, version: digest }] },
-      { version: 1, materials: { [a.id]: digest } },
-      { materials: { [a.id]: { digest, title: '甲' } } },
-      { specId: a.id, before: digest, after: null },
-    ])
-      assert.deepEqual(choose(key, [record]), ['a2', ...free], JSON.stringify(record));
-    for (const record of [
-      { items: [{ id: a.id, version: null }] },
-      { items: [{ id: a.id }] },
-      { items: [a.id] },
-      { materials: { [a.id]: 'zz' } },
-      { materials: { [a.id]: null } },
-      { materials: { [a.id]: { digest: null } } },
-      { specId: a.id, before: digest.slice(1), after: list(b.id)[2].digest },
-      { specId: a.id, beforeVersion: null, afterVersion: list(b.id)[2].digest },
-    ])
-      assert.deepEqual(choose(key, [record]), free, JSON.stringify(record));
-    assert.deepEqual(choose(key, [null]), []);
-    assert.deepEqual(choose(key, ['zz']), []);
-  }
 });
 
 test('基準の版が使う版は消さず、一部でも壊れていれば、その案件の版を1つも消さない', (t) => {
@@ -1288,7 +1273,7 @@ test('版の使い道を、確かめられたものと分からないものに�
   edit((p) => {
     p.baselines = [baseline(item)];
     p.phaseDecisions = [decision({ [spec.id]: digest })];
-    p.changeRequests = [{ id: 'CR-1', before: digest, item: spec.id }];
+    p.changeRequests = [request([{ specId: spec.id, before: digest, after: digest }])];
     const materials = { [spec.id]: digest };
     p.inspections = [{ id: 'INSPECTION-1', materials, materialsDigest: materialsDigest(materials) }];
     p.later = { item: spec.id };
@@ -1544,5 +1529,72 @@ test('資料を削除すると、変更案の確認と工程の判定だけが�
     const { inspections, phaseDecisions, baselines } = project();
     assert.deepEqual([inspections, phaseDecisions, baselines], [[run], [gate], [base]]);
     assert.equal(materialChange(project(), run).materials[0].missing, true);
+  }
+});
+
+test('変更要求が使う版は自動で消さず、一部でも壊れていれば、その案件の版を1つも消さない', (t) => {
+  const { c, create, update, list } = prepare(t);
+  const a = create('SPEC', '甲', 'x0');
+  const b = create('SPEC', '乙', 'x0');
+  for (const n of [1, 2, 3, 4])
+    for (const { id } of [a, b]) update(id, { content: 'x' + n });
+  const [decided, before, after] = list(a.id).map((row) => row.digest);
+  const choose = (value) => {
+    const db = readProjects(c);
+    db.projects[0].changeRequests = value;
+    const { rows } = transaction(c, (sql) =>
+      expendable(sql, db, db.projects[0], { versions: 0, bytes: 0 }),
+    );
+    return rows.map((r) => (r.item === a.id ? 'a' : 'b') + r.no).sort();
+  };
+  const others = ['b1', 'b2', 'b3', 'b4'];
+  const row = request([{ specId: a.id, before, after }], [{ id: a.id, version: decided }]);
+  assert.deepEqual(choose(undefined), ['a1', 'a2', 'a3', 'a4', ...others]);
+  // 同じ本文の別の資料の版は使わない。採否だけで版を使わない記録は、残す理由にしない。
+  assert.deepEqual(choose([row, request([])]), ['a4', ...others]);
+  const edit = row.edits[0];
+  for (const broken of [
+    { ...row, edits: [] },
+    { ...row, edits: undefined },
+    { ...row, edits: [{ ...edit, before: before.slice(1) }] },
+    { ...row, edits: [{ ...edit, after: null }] },
+    { ...row, edits: [{ ...edit, specId: b.id }] },
+    { ...row, edits: [null] },
+    { ...row, history: [] },
+    { ...row, history: [{}] },
+    { ...row, history: 'x' },
+    { ...row, used: undefined },
+    null,
+    'x',
+    [],
+  ])
+    for (const rows of [[broken], [row, broken]])
+      assert.deepEqual(choose(rows), [], JSON.stringify(broken));
+  for (const value of [null, 'x', 1, row]) assert.deepEqual(choose(value), []);
+});
+
+test('資料を削除すると変更要求だけが使う版は消え、基準の版が使う版は残り、変更要求の記録は変えない', (t) => {
+  const { home, create, update, save, edit, old, list, project } = prepare(t);
+  for (const later of [false, true]) {
+    const doc = create('DESIGN', '画面', '一');
+    for (const content of ['二', '三', '四']) update(doc.id, { content });
+    const [first, second, third] = list(doc.id).map((row) => row.digest);
+    const row = request(
+      [{ specId: doc.id, before: first, after: second }],
+      [{ id: doc.id, version: first }],
+    );
+    edit((p) => {
+      p.changeRequests = later ? [row, { ...row, used: 'x' }] : [row];
+      p.baselines = [baseline({ id: doc.id, version: third })];
+    });
+    const before = project().changeRequests;
+    if (later) {
+      old((p) => {
+        for (const key of ['documents', 'records']) p[key] = p[key].filter((d) => d.id !== doc.id);
+      });
+      openRegistry(null, home);
+    } else save({ action: 'delete', id: doc.id });
+    assert.deepEqual(numbers(list(doc.id)), [3]);
+    assert.deepEqual(project().changeRequests, before);
   }
 });

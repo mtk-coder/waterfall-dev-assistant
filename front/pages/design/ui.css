@@ -149,6 +149,10 @@ main input {
   }
 }
 
+#change-request small {
+  display: block;
+  color: var(--muted);
+}
 #attachments,
 #markdown {
   overflow: auto;

@@ -1,4 +1,5 @@
 import { textItem, unsoundBaselines } from '../core/baselines.mjs';
+import { requestVersions, savedRequests, unsoundRequests } from '../core/change-requests.mjs';
 import { soundMaterials, textVersion, unsoundDecisions } from '../core/version.mjs';
 
 // 資料の過去の本文。案件の記録（登録簿の JSON）とは別の表に置き、普段の読み書きを重くしない。
@@ -30,7 +31,6 @@ const isRecord = (value) => !!value && typeof value === 'object' && !Array.isArr
 const isDigest = (value) => typeof value === 'string' && digestForm.test(value);
 const isTime = (value) =>
   typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value);
-const isMaterial = (value) => typeof value === 'string' && materialId.test(value);
 
 // 照合値を読めればその版だけを、読めなければその資料の版をすべて使用中とする。
 function keep(found, item, version) {
@@ -44,38 +44,6 @@ function readChecks(value, found) {
     for (const [item, row] of Object.entries(design.specs)) keep(found, item, row?.version);
   }
 }
-// version・digest で終わる名前の欄か、途中で切れた照合値らしい文字に、正しい照合値がない。
-const damaged = (key, value) =>
-  !isDigest(value) &&
-  (/(?:version|digest)$/i.test(key) ||
-    (typeof value === 'string' && /^[0-9a-f]{16,}$/i.test(value)));
-const readable = (value) => {
-  const entries = Object.entries(value);
-  return (
-    entries.some(([, item]) => isDigest(item)) && !entries.some(([key, item]) => damaged(key, item))
-  );
-};
-// 資料の ID と照合値は、同じ記録に並べるか、ID を名前にして照合値を入れる。
-// ID があるのに正しい照合値を読めない記録は、その資料の版をすべて使用中とする。
-function readRecords(value, found) {
-  if (!value || typeof value !== 'object') return (found.all = true);
-  const walk = (row) => {
-    const sound = readable(row);
-    for (const [key, item] of Object.entries(row)) {
-      const nested = item && typeof item === 'object';
-      if (isMaterial(key) && !isDigest(item) && !(nested && readable(item))) found.items.add(key);
-      if (!sound)
-        for (const id of Array.isArray(item) ? item : [item])
-          if (isMaterial(id)) found.items.add(id);
-      if (nested) walk(item);
-    }
-  };
-  for (const row of Object.values(value)) {
-    if (!row || typeof row !== 'object') return (found.all = true);
-    walk(row);
-  }
-}
-
 // 観点表の確認。変更案の確認は、関係する資料の版を控える。控えを1件でも読めなければ、どの版が
 // 失われたか分からないため、その案件の版をすべて使用中とする。控えのない記録は版を使わない。
 function readInspections(value, found) {
@@ -107,6 +75,15 @@ function readDecisions(value, found) {
   if (unsoundDecisions(value)) return (found.all = true);
   for (const { materials } of value)
     for (const version of Object.values(materials)) found.digests.add(version);
+}
+
+// 変更要求。採否を決めた時の版と、直す前・直した後の版を、資料の ID と照合値の組で使う。
+// 1件でも記録の一部を読めなければ、どの版が失われたか分からないため、その案件の版を
+// すべて使用中とする。
+function readRequests(value, found) {
+  if (unsoundRequests(value)) found.all = true;
+  for (const row of savedRequests({ changeRequests: value }))
+    for (const [item, version] of requestVersions(row)) found.pairs.add(item + ' ' + version);
 }
 
 // 確認・承認の記録のうち、仕様書の版を使うのは設計の確認だけ。
@@ -141,7 +118,7 @@ function readSignoffs(value, found) {
 export const projectFields = {
   baselines: readBaselines,
   phaseDecisions: readDecisions,
-  changeRequests: readRecords,
+  changeRequests: readRequests,
   designChecks: readChecks,
   signoffs: readSignoffs,
   inspections: readInspections,
@@ -157,6 +134,8 @@ export const projectFields = {
       .map((name) => [name, null]),
   ),
 };
+// 資料の ID と照合値の組で決める記録。照合値が同じだけの、別の資料の版は残さない。
+const paired = new Set([readBaselines, readRequests]);
 const registryFields = new Set(
   'version root activeProjectId selectionRevision projects displayName'.split(' '),
 );
@@ -180,7 +159,7 @@ function usage(db, project) {
   for (const [key, value] of Object.entries(project)) {
     const read = Object.hasOwn(projectFields, key) ? projectFields[key] : undefined;
     if (read === null || value === undefined) continue;
-    if (read !== readBaselines) collect(value, !read);
+    if (!paired.has(read)) collect(value, !read);
     read?.(value, found);
   }
   for (const [key, value] of Object.entries(db)) if (!registryFields.has(key)) collect(value, true);
@@ -337,8 +316,9 @@ function writer(sql) {
   return { add, append, follow, original, last };
 }
 
-// 利用者が削除した資料の版を消す。設計書と変更案の確認、工程の判定に使った版も、画面で確かめた上での
-// 削除なので残さない。判定の記録と照合値は残り、「判定後に変更あり」に削除を示す。確認の記録も残り、
+// 利用者が削除した資料の版を消す。設計書と変更案の確認、工程の判定、変更要求に使った版も、画面で
+// 確かめた上での削除なので残さない。判定の記録と照合値は残り、「判定後に変更あり」に削除を示す。
+// 変更要求の記録も残り、版が残っていないことを示す。確認の記録も残り、
 // 設計書の「これまでの確認」には「削除した仕様書」、変更案の確認には「要再確認」と出る。
 function removeUnused(sql, db, project, item) {
   const rest = {
@@ -346,6 +326,7 @@ function removeUnused(sql, db, project, item) {
     designChecks: undefined,
     inspections: undefined,
     phaseDecisions: undefined,
+    changeRequests: undefined,
   };
   if (Array.isArray(rest.signoffs))
     rest.signoffs = rest.signoffs.filter((row) => row?.kind !== 'designCheck');
@@ -643,13 +624,17 @@ export function versionIndex(sql, project) {
       if (rows) rows.push(row);
       else index.set(key(row.item, row.digest), [row]);
     }
-  return (item, digest, until = '9') => {
+  const shown = (row) => row && { no: row.no, kept: !!row.kept };
+  const find = (item, digest, until = '9') => {
     const all = index.get(key(item, digest)) ?? [];
     const kept = all.filter((row) => row.kept);
     const rows = kept.length ? kept : all;
-    const found = rows.find((row) => !((row.saved ?? '') > until)) ?? rows[0];
-    return found && { no: found.no, kept: !!found.kept };
+    return shown(rows.find((row) => !((row.saved ?? '') > until)) ?? rows[0]);
   };
+  // no より後に、初めてこの内容になった版。同じ内容に何度も戻した資料でも取り違えない。
+  find.next = (item, digest, no) =>
+    shown((index.get(key(item, digest)) ?? []).findLast((row) => row.no > no));
+  return find;
 }
 
 const changed =

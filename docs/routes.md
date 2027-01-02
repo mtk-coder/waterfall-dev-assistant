@@ -8,11 +8,12 @@
 | --- | --- |
 | `/` | ダッシュボード。ローカルビルド時は選択案件のタスク完了率・件数、検索と状態絞り込み、承認待ちを表示します。各タスクの編集、対象の部分承認、工程承認、Git 状態などを開けます。 |
 | `/projects` | `/projects?view=manage` 案件登録・切替・Git ルート、`/projects?view=materials` 資料の初期設定、`/projects?view=trace` 仕様から検証結果までの関連情報。 |
-| `/design` | `/design?view=documents` 仕様書・設計書・図（`document=資料ID` を加えるとその資料を開き、なければ理由を表示）、`/design?view=nonfunctional` [非機能要件](features/nonfunctional.md)（引数を省略した画面には出しません）、`/design?view=baselines` [必要な資料・基準の版](features/baselines.md)（同じ。`required=必要な資料のID` を加えるとその行へ移る）、`/design?view=plans` 実装計画・依存関係、`/design?view=originals` 削除済み対象の原本管理。 |
+| `/design` | `/design?view=documents` 仕様書・設計書・図（`document=資料ID` を加えるとその資料を開き、なければ理由を表示。`changeRequest=変更要求のID` で本文の変更を残す変更要求を選び、`base=版の照合値` でその版からの影響を分析）、`/design?view=nonfunctional` [非機能要件](features/nonfunctional.md)（引数を省略した画面には出しません）、`/design?view=baselines` [必要な資料・基準の版](features/baselines.md)（同じ。`required=必要な資料のID` を加えるとその行へ移る）、`/design?view=plans` 実装計画・依存関係、`/design?view=originals` 削除済み対象の原本管理。 |
 | `/uml` | [UML](features/uml.md)。`/uml?view=usecase` ユースケース図、`/uml?view=class` クラス図、`/uml?view=object` オブジェクト図、`/uml?view=sequence` シーケンス図、`/uml?view=activity` アクティビティ図、`/uml?view=state` ステートマシン図、`/uml?view=component` コンポーネント図、`/uml?view=deployment` 配置図。省略時はユースケース図を開きます。登録は任意です。 |
 | `/inspection` | `/inspection?view=tables` 観点表の編集・割当、`/inspection?view=check` 確認開始、`/inspection?view=history` 確認履歴と判定。 |
 | `/ai-rules.html` | `/ai-rules.html?view=rules` 規約・雛形、`/ai-rules.html?view=compose` 指示の作成・プレビュー・送信確認、`/ai-rules.html?view=history` タスク別の指示履歴。 |
 | `/traceability` | `/traceability?view=matrix` [要件対応表](features/traceability.md)、`/traceability?view=requirements` [要件の一覧](features/requirements.md)（引数を省略した画面には出しません。`specId=仕様書ID` を加えるとその仕様書を開き、なければ理由を表示）。対応表は `projectId` と `planId` で作業案件と計画を指定できます。省略時は作業案件の全計画です。切替時に `planId` を更新し、全計画では削除します。 |
+| `/ledger` | [案件の記録](features/ledger.md)。`/ledger?view=requests` 変更要求の登録と採否（`request=変更要求のID` を加えるとその変更要求へ移り、なければ理由を表示）。 |
 | `/consistency` | 文書整合性。比較位置と照合結果は同じ入力に依存するため一連の操作として扱います。 |
 | `/tasks` | `/tasks?view=list` タスクの進捗・編集・観点と[工程の判定](features/phase-decisions.md)、`/tasks?view=pause` 中断記録と再開、`/tasks?view=branches` Branch Tree（ブランチツリーと仮ブランチの計画）。画面表示は GitHub 認証不要です。履歴取得の可否は導入済みの機能と接続状態に依存します。計画がない場合も案件を照合して履歴欄を開きます。 |
 | `/implementation-chat` | `/implementation-chat?step=impact` 影響分析。実装の入口は `/implementation-chat` の一つです。指示と仕様照合・候補選択・差分確認と承認を同じ会話で進めます。旧 `/implementation-chat?step=request`、`/implementation-chat?step=choose`、`/implementation-chat?step=approve` も同じタスクの依頼・履歴・承認を開きます。再読込後に生成可能な候補がなければ依頼から再照合します。 |

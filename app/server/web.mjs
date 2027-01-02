@@ -31,6 +31,7 @@ const pages = new Map([
   ['/static/pages/design/requirement-links.js', ['pages/design/requirement-links.js','text/javascript']],
   ['/static/pages/tasks/phase-decisions.js', ['pages/tasks/phase-decisions.js','text/javascript']],
   ['/static/pages/traceability/requirements.js', ['pages/traceability/requirements.js','text/javascript']],
+  ['/static/pages/ledger/change-requests.js', ['pages/ledger/change-requests.js','text/javascript']],
   ['/static/pages/testing/proposals.js', ['pages/testing/proposals.js','text/javascript']],
   ['/static/shared/conflicts.js', ['shared/conflicts.js','text/javascript']],
   ['/shared/conflicts.css', ['styles/conflicts.css','text/css']],
