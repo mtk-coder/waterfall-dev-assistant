@@ -285,3 +285,132 @@ body:not([data-view='requirements']) #requirements {
 #requirements [tabindex='-1'] {
   scroll-margin: 6rem 0 2rem;
 }
+
+/* 対応表の仕様書の行を開くと、すぐ下に確定した要件を並べる */
+.requirement-open {
+  margin-top: 0.4rem;
+}
+th .requirement-open {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  padding: 0.3rem 0.7rem;
+}
+.requirement-open::before {
+  content: '▸ ' / '';
+}
+.requirement-open[aria-expanded='true']::before {
+  content: '▾ ' / '';
+}
+.requirement-row[hidden] {
+  display: none;
+}
+.requirement-row > td {
+  padding: 0.6rem 0.8rem 1.2rem;
+  border-left: 3px solid var(--accent);
+  background: var(--surface);
+}
+.requirement-panel .attention,
+.requirement-kind.attention {
+  color: #ffda92;
+}
+.requirement-panel a {
+  color: var(--accent);
+}
+.requirement-panel button {
+  width: auto;
+  padding: 0.5rem 0.8rem;
+  font-size: 0.94rem;
+  color: var(--text);
+}
+.requirement-panel .actions {
+  margin: 0.6rem 0;
+}
+.requirement-panel .requirement-list {
+  margin: 0.4rem 0;
+}
+.requirement-item {
+  padding: 0.2rem 0;
+}
+.requirement-panel .requirement-item > summary {
+  display: grid;
+  grid-template-columns: 1rem 5rem minmax(0, 1fr) repeat(4, 6rem);
+  align-items: baseline;
+  gap: 0.6rem;
+  padding: 0.5rem 0.2rem;
+  color: var(--text);
+  font-weight: 400;
+}
+.requirement-state {
+  color: var(--accent);
+}
+.requirement-state[data-state='missing'] {
+  color: #ffda92;
+}
+.requirement-state[data-state='warning'] {
+  color: #ffb7ab;
+}
+.requirement-choices label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+.requirement-body {
+  padding: 0.2rem 0 0.8rem 1.6rem;
+}
+.requirement-tasks {
+  list-style: none;
+  margin: 0.4rem 0;
+  padding: 0;
+}
+.requirement-tasks > li {
+  margin: 0.5rem 0;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+}
+.requirement-evidence ul {
+  margin: 0.2rem 0;
+  padding-left: 1.2rem;
+}
+.requirement-panel [data-notice] {
+  padding: 0.5rem 0.8rem;
+  border-left: 3px solid var(--accent);
+}
+.requirement-panel [role='status']:empty {
+  margin: 0;
+}
+@media (max-width: 940px) {
+  tbody .requirement-row {
+    padding: 0;
+  }
+  .requirement-row > td {
+    display: block;
+    border-radius: 12px;
+  }
+  .requirement-row > td::before {
+    display: none;
+  }
+  .requirement-panel .actions label {
+    flex-wrap: wrap;
+  }
+}
+@media (max-width: 700px) {
+  .requirement-panel .requirement-item > summary {
+    grid-template-columns: 1rem auto minmax(0, 1fr);
+  }
+  /* 状態は、文の下に1つずつ並べる */
+  .requirement-panel .requirement-item > summary > .requirement-state {
+    grid-column: 2 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 0.6rem;
+  }
+  .requirement-state small {
+    min-width: 4rem;
+  }
+  .requirement-body {
+    padding-left: 0.4rem;
+  }
+}

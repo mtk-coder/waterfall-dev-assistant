@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { digest } from '../../core/patch.mjs';
 import { textVersion } from '../../core/version.mjs';
 import { readName } from '../projects/signoffs.mjs';
+import { linkedRequirements } from './requirement-links.mjs';
 import { bodyOf, compareMarks, numberCheck, readUnits } from './requirement-rows.mjs';
 
 // 1つの仕様書で一度に扱う候補の数。超えた分は件数を示し、確定した後に続きを出す。
@@ -183,7 +184,8 @@ function nearby(rows, { found, free }) {
 }
 
 // 案件の仕様書と、要件だけが残る削除済みの仕様書。
-function readSpecs(project) {
+export function readSpecs(project) {
+  const linked = linkedRequirements(project);
   const saved = savedRows(project).filter(readable);
   const rows = Map.groupBy(saved, (row) => row.specId);
   const specs = list(project.documents)
@@ -203,17 +205,17 @@ function readSpecs(project) {
       ? readUnits(content)
       : { units: null, skipped: [], unclosed: null };
     const own = rows.get(spec.id) ?? [];
-    return { ...spec, content, rows: own, ...read, ...match(own, read.units ?? []) };
+    return { ...spec, content, linked, rows: own, ...read, ...match(own, read.units ?? []) };
   });
 }
 
-const stateOf = (spec, row) => (spec.units ? (spec.found.get(row)?.state ?? 'missing') : 'unknown');
-const unsettled = (spec) =>
+export const stateOf = (spec, row) => (spec.units ? (spec.found.get(row)?.state ?? 'missing') : 'unknown');
+export const unsettled = (spec) =>
   spec.rows.filter(
     (row) => row.status === 'confirmed' && !['same', 'unknown'].includes(stateOf(spec, row)),
   ).length;
-// 直前にまとめて確定・対象外にした組。その後に操作したものと、仕様書の文や番号が変わったものは、
-// 取り消しに巻き込まない。
+// 直前にまとめて確定・対象外にした組。その後に操作したもの、タスクを結び付けたものと、仕様書の文や
+// 番号が変わったものは、取り消しに巻き込まない。
 function lastBatch(spec) {
   let last = null;
   for (const row of spec.rows) {
@@ -222,7 +224,12 @@ function lastBatch(spec) {
     // 記録は確定した順に並ぶので、同じ時刻なら後の組を直前とする。
     if (!last || (entry.batch.id !== last.id && entry.at >= last.at))
       last = { ...entry.batch, at: entry.at, name: entry.name, rows: [] };
-    if (last.id === entry.batch.id && row.history.length === 1 && stateOf(spec, row) === 'same')
+    if (
+      last.id === entry.batch.id &&
+      row.history.length === 1 &&
+      !spec.linked.has(row.id) &&
+      stateOf(spec, row) === 'same'
+    )
       last.rows.push(row);
   }
   return last?.rows.length ? last : null;
@@ -506,9 +513,11 @@ const actions = {
     );
   },
   // 直前にまとめて確定・対象外にした行を、候補に戻す。
-  undo: (spec, { batch }) => {
+  undo: (spec, { batch, count }) => {
     const last = lastBatch(spec);
-    if (!last || last.id !== batch) throw again();
+    // 表示した後にタスクを結び付けると、確かめた件数と違う数を取り消すことになる。
+    if (!last || last.id !== batch || (count !== undefined && count !== last.rows.length))
+      throw again();
     const gone = new Set(last.rows);
     return spec.rows.filter((row) => !gone.has(row));
   },

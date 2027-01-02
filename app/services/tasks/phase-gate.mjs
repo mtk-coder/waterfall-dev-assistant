@@ -191,6 +191,32 @@ const scanBasisOf = ({ table, findings }) =>
     (findings ?? []).map(({ item, path }) => [item, path]),
   );
 
+// タスクの状態を決める関数を作る。要件で見る対応表でも同じ結果にするため、ここだけで決める。
+// 3つ目は、終わっていない先行タスクの ID。
+export function taskJudge({ records, tasks, plans }) {
+  const indexed = new Set(records.map((r) => r.id));
+  const planned = new Set(plans.map((p) => p.id));
+  const done = new Set(tasks.filter((t) => t.status === 'done').map((t) => t.id));
+  return (task) => {
+    const blocked = task.dependsOn?.filter((id) => !done.has(id));
+    if (blocked?.length) return [missing, '先行タスク未完了', blocked];
+    if (!indexed.has(task.id) || !planned.has(task.planId) || !blocked)
+      return [unknown, '所属・依存関係を確認', []];
+    if (task.status === 'done') return [ok, '完了登録あり', []];
+    return ['pending', 'in_progress', 'awaiting_approval'].includes(task.status)
+      ? [missing, task.status === 'awaiting_approval' ? '承認待ち' : '未完了', []]
+      : [unknown, '状態不明', []];
+  };
+}
+export const taskJudgeOf = (project) =>
+  taskJudge({
+    records: owned(project, project.records),
+    tasks: owned(project, project.tasks),
+    plans: owned(project, project.plans),
+  });
+// 問題の大きい順に並べた、根拠の状態。
+export const evidenceStates = labels;
+
 // 非機能要件と必要な資料は画面だけに示す。AI へ渡す集計（shared）には加えない。
 export function phaseGate(project, { shared = false } = {}) {
   const local = (rows) => owned(project, rows);
@@ -288,17 +314,10 @@ export function phaseGate(project, { shared = false } = {}) {
         add('taskLink', missing, '工程からタスクを生成', plan.id, step.id);
   }
   const changes = records.filter((r) => r.id.startsWith('CHANGE-') && r.status !== 'superseded');
+  const judgeTask = taskJudge({ records, tasks, plans });
   for (const task of tasks) {
-    const blocked = task.dependsOn?.filter(
-      (id) => !tasks.some((t) => t.id === id && t.status === 'done'),
-    );
-    if (blocked?.length) add('task', missing, '先行タスク未完了', task.id, ...blocked);
-    else if (!indexed.has(task.id) || !plans.some((p) => p.id === task.planId) || !blocked)
-      add('task', unknown, '所属・依存関係を確認', task.id);
-    else if (task.status === 'done') add('task', ok, '完了登録あり', task.id);
-    else if (['pending', 'in_progress', 'awaiting_approval'].includes(task.status))
-      add('task', missing, task.status === 'awaiting_approval' ? '承認待ち' : '未完了', task.id);
-    else add('task', unknown, '状態不明', task.id);
+    const [state, reason, blocked] = judgeTask(task);
+    add('task', state, reason, task.id, ...blocked);
     if (!changes.some((c) => c.taskId === task.id))
       add('changeLink', unknown, '対応する変更案を確認', task.id);
   }

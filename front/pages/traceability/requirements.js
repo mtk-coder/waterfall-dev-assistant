@@ -383,7 +383,7 @@ export function mountRequirements(root, projectId, request = api) {
           ? [
               el(
                 'p',
-                'その後に別の操作をしたか、仕様書の行が変わった' +
+                'その後に別の操作をしたか、タスクを結び付けたか、仕様書の行が変わった' +
                   kept +
                   '件は、そのまま残します。',
               ),
@@ -392,7 +392,7 @@ export function mountRequirements(root, projectId, request = api) {
         button(
           '取り消して候補に戻す',
           () =>
-            send({ action: 'undo', batch: id }, result, {
+            send({ action: 'undo', batch: id, count: confirmed + excluded }, result, {
               group: 'candidates',
               text:
                 '直前の' +

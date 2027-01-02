@@ -1,12 +1,43 @@
 import { readProjects, updateProjects } from '../storage/projects.mjs';
 import { digest } from '../core/patch.mjs';
+import { readName } from '../services/projects/signoffs.mjs';
 import { matrix, columns } from '../services/review/traceability.mjs';
 import { designChecks, recordNew } from '../services/design/spec-checks.mjs';
+import {
+  editRequirementLink,
+  requirementDetail,
+  requirementOverview,
+} from '../services/review/requirement-trace.mjs';
 
 function check(ok) {
   if (!ok) throw Error('案件・計画・対応が変更されたか、対象が不正です。再読込してください。');
 }
-export function handle({ c, method, url, body }) {
+// 要件ごとの表。結び付けは人が画面で行い、MCP と AI の結果の反映には、この操作を足さない。
+function requirements({ c, method, url, body }) {
+  const write = method === 'POST';
+  const input = write ? (body ?? {}) : Object.fromEntries(url.searchParams);
+  const { projectId, planId = '', requirementId } = input;
+  check(typeof projectId === 'string' && typeof planId === 'string' && !(write && url.search));
+  function access(db) {
+    const project = db.projects.find((p) => p.id === projectId && p.id === db.activeProjectId);
+    if (!project || (c.sqlite && c.root && project.directory !== c.root))
+      throw Error('作業中のプロジェクトが変わりました。再読み込みしてください。');
+    if (write) editRequirementLink(db, project, planId, input);
+    if (requirementId === undefined) return { projectId, ...requirementOverview(project, planId) };
+    return {
+      projectId,
+      signer: readName(db),
+      detail: requirementDetail(project, planId, requirementId),
+      // 結び付けると、どの要件にも結び付かないタスクの件数も変わる。
+      ...(write && { overview: requirementOverview(project, planId) }),
+    };
+  }
+  return write ? updateProjects(c, access) : access(readProjects(c));
+}
+export function handle(args) {
+  const { c, method, url, body } = args;
+  if (url.pathname === '/api/traceability/requirements' && ['GET', 'POST'].includes(method))
+    return requirements(args);
   if (url.pathname !== '/api/traceability') return;
   const write = method === 'POST';
   const query = Object.fromEntries(url.searchParams);
