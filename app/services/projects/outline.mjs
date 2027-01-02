@@ -11,7 +11,7 @@ const fields = Object.keys(labels);
 const isRecord = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
 const isText = (value) => typeof value === 'string';
 const clean = (value) => value.replace(/\r\n?/g, '\n').trim();
-const again = '読み込み直して、内容を確かめてください。';
+const again = '「最新の内容を読み込む」を押して、内容を確かめてください。';
 
 const readableChange = (row) =>
   isRecord(row) &&

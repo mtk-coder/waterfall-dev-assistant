@@ -92,7 +92,7 @@ export function openDesk({
       else
         place.textContent = [400, 409, 413].includes(error.status)
           ? '保存していません。' + error.message
-          : '結果を確認できません。入力は残しています。読み込み直して、保存されたかを確かめてください。';
+          : '結果を確認できません。入力は残しています。「最新の内容を読み込む」を押して、保存されたかを確かめてください。';
     } finally {
       busy = false;
       body.inert = false;

@@ -10,6 +10,7 @@ import {
   eraser,
   follow,
   openDesk,
+  same,
   startDraft,
   written,
 } from '/static/pages/ledger/parts.js';
@@ -34,7 +35,11 @@ const headline = ({ content, erased }) => {
   return line.length > 60 || line !== content ? line.slice(0, 60) + '…' : line;
 };
 const nameOf = ({ type, number, title }) =>
-  (types[type] ?? '資料') + (number ? ' CR-' + number : '') + '「' + (title || '名前なし') + '」';
+  (types[type] ?? 'リンク先') +
+  (number ? ' CR-' + number : '') +
+  '「' +
+  (title || '名前なし') +
+  '」';
 function today() {
   const now = new Date();
   const two = (value) => String(value).padStart(2, '0');
@@ -51,6 +56,7 @@ export async function mountDecisions(root, projectId, api, { openRequest } = {})
   let data;
   let reach = () => {};
   let opened = new Set();
+  let reached = step;
 
   const valuesOf = ({ content, reason, options, linkIds }, date = today()) => ({
     ...{ content, reason, options, linkIds, date },
@@ -63,12 +69,15 @@ export async function mountDecisions(root, projectId, api, { openRequest } = {})
     if (!data && !next.decisions.length && !next.unreadable)
       drafts.set(adding, startDraft(blank()));
     data = next;
+    // 今の名前、新しい決定に残る名前の順に使う。文を消した決定の空の名前は、ほかになければ使う。
+    const known = new Map();
     for (const row of [
       ...data.materials,
       ...data.requests.map((item) => ({ ...item, type: 'CR' })),
       ...data.decisions.flatMap(({ links }) => links),
     ])
-      titles.set(row.id, nameOf(row));
+      if (!known.get(row.id)?.title) known.set(row.id, row);
+    for (const [id, row] of known) titles.set(id, nameOf(row));
     const found = [];
     for (const [place, draft] of [...drafts]) {
       const made = data.decisions.find((row) => row.id === 'DECISION-' + draft.key);
@@ -77,16 +86,40 @@ export async function mountDecisions(root, projectId, api, { openRequest } = {})
         // 応答が届かなかった記録。書き足した分は、その決定を変える入力として残す。
         drafts.delete(place);
         const rest = { ...startDraft(valuesOf(made, made.date)), edits: current(draft) };
+        // 記録した後に文が消されていれば、送った値を入力欄へ戻さない。
+        if (made.erased && draft.sent)
+          for (const key of Object.keys(names))
+            if (same(rest.edits[key], draft.sent[key])) delete rest.edits[key];
         follow(rest, rest.base);
         if (written(rest)) drafts.set(made.id, rest);
         found.push({
           id: made.id,
           text:
             label(made) +
-            ' として記録されていました。' +
+            (made.erased
+              ? ' として記録され、その後に別の画面で文が消されていました。消された値は入力欄に戻していません。'
+              : ' として記録されていました。') +
             (drafts.has(made.id) ? '書き足した分は、この決定を変える入力として残しています。' : ''),
         });
-      } else if (old) follow(draft, valuesOf(old, draft.base.date));
+      } else if (old) {
+        // 開いた後に文が消されたか。消された値は戻さず、空になった欄を記録するまで示す。
+        if (old.erased && !draft.lost && draft.base.content) {
+          const emptied = Object.keys(names).filter(
+            (key) => draft.base[key] && !Object.hasOwn(draft.edits, key),
+          );
+          draft.lost =
+            '別の画面で、' +
+            label(old) +
+            ' の文が消されました。変えた欄の入力は残しています。' +
+            (emptied.length
+              ? '触っていなかった' +
+                emptied.map((key) => '「' + names[key] + '」').join('') +
+                'は空になりました。消された値は戻していません。必要な内容は書き直してください。'
+              : '');
+          found.push({ id: 'form:' + place, text: draft.lost });
+        }
+        follow(draft, valuesOf(old, draft.base.date));
+      }
     }
     return found;
   }
@@ -94,7 +127,7 @@ export async function mountDecisions(root, projectId, api, { openRequest } = {})
   const desk = openDesk({
     ...{ root, projectId, api, take, render, id: 'decisions', view: 'decisions' },
     title: '決定事項',
-    lead: '決めたことと、その理由を残します。残すかどうかは任意で、なくても作業は止まりません。書いた決定は書き換えず、変えるときは新しい決定で置き換えます。',
+    lead: '決めたことと、その理由を残します。残すかどうかは任意で、なくても作業は止まりません。書いた決定は書き換えず、変えるときは新しい決定で置き換えます。決定は削除できません。取りやめるときも、その決定を変えて、取りやめることを残します。',
     writing: (key) =>
       key ? drafts.has(key.split(':').at(-1)) : [...drafts.values()].some(written),
   });
@@ -155,6 +188,7 @@ export async function mountDecisions(root, projectId, api, { openRequest } = {})
     function add() {
       const nodes = decisions.slice(shown, shown + step).map(entry);
       shown += nodes.length;
+      reached = Math.max(reached, shown);
       more.before(...nodes);
       more.textContent = '続きを表示（残り ' + (decisions.length - shown) + '件）';
       more.hidden = shown >= decisions.length;
@@ -165,7 +199,9 @@ export async function mountDecisions(root, projectId, api, { openRequest } = {})
       while (shown <= index) add();
     };
     fold.element.append(more);
-    add();
+    // 続きを表示した後に作り直しても、見ていた件数を保つ。
+    do add();
+    while (shown < Math.min(reached, decisions.length));
     // 結果と書きかけの入力は、続きにあっても見えるようにする。
     for (const id of drafts.keys()) reach(id);
     reach(desk.pending()?.id);
@@ -225,11 +261,21 @@ export async function mountDecisions(root, projectId, api, { openRequest } = {})
       actions.append(open);
       details.append(actions);
     }
-    if (!row.erased)
+    // 入力欄を開いたまま消すと、まだ記録していない欄の前の値も失われる。
+    if (!row.erased && drafts.has(row.id))
+      details.append(
+        el('p', label(row) + ' の文を消すときは、先に記録するか「やめる」を押してください。'),
+      );
+    else if (!row.erased)
       details.append(
         eraser(desk, {
           caption: label(row) + ' の文を消す',
           warning:
+            (row.replacedBy
+              ? ''
+              : '残したい内容があれば、先に「' +
+                label(row) +
+                ' を変える」で値を除いて記録してください。') +
             label(row) +
             ' の決めたこと・理由・ほかの案と、リンク先の名前の写しを消します。番号、決めた日、日時、名前、リンク先は残ります。ほかの決定、資料、変更要求に書いた同じ値は消えません。',
           key: row.id,
@@ -301,11 +347,16 @@ export async function mountDecisions(root, projectId, api, { openRequest } = {})
             label(row) +
             ' を置き換えます。' +
             label(row) +
-            ' の文は消えずに残ります。誤って書いた値は、下の欄から除いて記録した後、「' +
-            label(row) +
-            ' の文を消す」で消してください。',
+            (row.erased
+              ? ' の文は、すでに消しています。'
+              : ' の文は消えずに残ります。誤って書いた値は、下の欄から除いて記録した後、「' +
+                label(row) +
+                ' の文を消す」で消してください。') +
+            '決定を取りやめるときは、「決めたこと」に取りやめることを書いてください。',
         ),
       );
+    if (draft.lost && desk.pending()?.text !== draft.lost)
+      node.append(el('p', draft.lost, 'attention'));
     const field = (name, caption, rows) => {
       const control = el(rows ? 'textarea' : 'input');
       control.name = name;
@@ -349,6 +400,7 @@ export async function mountDecisions(root, projectId, api, { openRequest } = {})
         place.textContent = missing[1];
         return desk.show(place);
       }
+      draft.sent ??= fields;
       desk.send(
         {
           ...{ action: 'addDecision', key: draft.key, ...fields },
@@ -364,10 +416,11 @@ export async function mountDecisions(root, projectId, api, { openRequest } = {})
               ' として記録しました。' +
               (row
                 ? label(row) +
-                  ' は置き換え済みとして残し、前の文も残っています。' +
-                  '誤って書いた値は、「' +
-                  label(row) +
-                  ' の文を消す」で消してください。'
+                  (row.erased
+                    ? ' は置き換え済みとして残しています。'
+                    : ' は置き換え済みとして残し、前の文も残っています。誤って書いた値は、「' +
+                      label(row) +
+                      ' の文を消す」で消してください。')
                 : ''),
           };
         },
@@ -403,7 +456,10 @@ export async function mountDecisions(root, projectId, api, { openRequest } = {})
         count();
         set('linkIds', [...chosen]);
       };
-      line.append(input, (titles.get(id) ?? '資料') + (lost.includes(id) ? '（一覧にない）' : ''));
+      line.append(
+        input,
+        (titles.get(id) ?? 'リンク先') + (lost.includes(id) ? '（一覧にない）' : ''),
+      );
       area.append(line);
     }
     if (!ids.length) area.append(el('p', '資料も変更要求もまだありません。選ばずに記録できます。'));

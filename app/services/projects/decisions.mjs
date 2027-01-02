@@ -12,7 +12,7 @@ const fields = Object.keys(decisionLimits);
 const isRecord = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
 const isText = (value) => typeof value === 'string';
 const clean = (value) => value.replace(/\r\n?/g, '\n').trim();
-const again = '一覧を読み込み直して、内容を確かめてください。';
+const again = '「最新の内容を読み込む」を押して、内容を確かめてください。';
 const changed = () => new Error('表示した後に、別の画面でこの決定が変わりました。' + again);
 
 // 欄が配列でなくても、読めない記録として残す。
@@ -40,6 +40,9 @@ const successors = (rows) =>
 const pointer = (row) =>
   row ? { id: row.id, number: Number.isSafeInteger(row.number) ? row.number : null } : null;
 
+// 削除されたと言い切れるのは、この版のアプリが知っている資料の種類だけ。後のアプリが足した種類は
+// 「確かめられない」とする。
+const material = /^(?:SPEC|DESIGN|FLOW|SEQ|CLASS|UML)-/;
 // リンク先にできる資料と変更要求。find は今の状態、gone は削除されたと言い切れるか。
 function targets(project) {
   const { rows, shown, gone } = gather(project);
@@ -49,7 +52,7 @@ function targets(project) {
     materials: shown.map(({ id, type, kind, title }) => ({ id, type, kind, title })),
     requests: requests.toReversed(),
     find: (id) => rows.get(id) ?? byId.get(id),
-    gone: (id) => !id.startsWith('CR-') && gone(id),
+    gone: (id) => material.test(id) && gone(id),
   };
 }
 
@@ -119,7 +122,7 @@ const sameDecision = (saved, row, ids) =>
 
 function select(rows, id) {
   const row = rows.find((item) => readable(item) && item.id === id);
-  if (!row) throw new Error('決定が見つかりません。一覧を読み込み直してください。');
+  if (!row) throw new Error('決定が見つかりません。「最新の内容を読み込む」を押してください。');
   return row;
 }
 
@@ -156,7 +159,9 @@ export function addDecision(db, project, { key, replaces = null, revision, ...in
     // 前の決定が指す資料は、削除された後も引き継げる。
     const kept = old?.links.find((link) => link.id === linkId);
     if (!now && !kept)
-      throw new Error('リンク先が見つかりません。一覧を読み込み直して、選び直してください。');
+      throw new Error(
+        'リンク先が見つかりません。「最新の内容を読み込む」を押して、選び直してください。',
+      );
     if (!now) return kept;
     return { id: linkId, title: now.title, ...(now.version ? { version: now.version } : {}) };
   });

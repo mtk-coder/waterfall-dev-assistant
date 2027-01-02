@@ -108,7 +108,7 @@ test('タブは初めて見たときに読み、戻ると書きかけを残し�
   assert.equal(field().value, '書きかけ');
   const url = '/api/ledger?projectId=a';
   const [decisions, outline] = [url + '&view=decisions', url + '&view=outline'];
-  assert.deepEqual(sent, [url, decisions, outline, decisions]);
+  assert.deepEqual(sent, [url, decisions, outline, url, decisions]);
 });
 
 test('決定のリンクから、同じ画面のまま、その変更要求へ移る', async (t) => {

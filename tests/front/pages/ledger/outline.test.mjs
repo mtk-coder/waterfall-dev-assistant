@@ -141,3 +141,28 @@ test('読めない記録は件数を示し、タブへ戻っても書きかけ�
   await refresh();
   assert.deepEqual([field('purpose').value, field('scope').value], ['別の画面', '書きかけ']);
 });
+
+test('書きかけの間に前の文を消しても、入力と触っていない欄を残す', async (t) => {
+  const changes = [past(0, { scope: '秘密' })];
+  const values = { purpose: '一', scope: '貸出', excluded: '返却' };
+  const { state, press, set, field, active } = await open(t, view(values, changes));
+  await press('直す');
+  set('purpose', '自分');
+  await press('この記録の文を消す');
+  const erased = [past(0, { scope: null }, { erased: at })];
+  state.replies.push({ ...view(values, erased, { revision: 'r9' }), done: 'outline' });
+  await press('文を消す');
+  assert.match(active().textContent, /^前の文を消しました/);
+  assert.deepEqual(
+    ['purpose', 'scope', 'excluded'].map((name) => field(name).value),
+    ['自分', '貸出', '返却'],
+  );
+});
+
+test('これまでの変更の続きを表示した後に読み直しても、見ていた件数を保つ', async (t) => {
+  const changes = Array.from({ length: 50 }, (_, i) => past(49 - i, { scope: '前' }));
+  const { box, press } = await open(t, view({ scope: '今' }, changes));
+  await press('続きを表示（残り 30件）');
+  await press('読み込み直す');
+  assert.equal(box.querySelectorAll('li').length, 40);
+});

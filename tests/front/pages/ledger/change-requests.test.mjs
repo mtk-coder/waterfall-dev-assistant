@@ -42,7 +42,7 @@ async function open(t, data, search = '') {
     if (reply instanceof Error) throw reply;
     return reply;
   };
-  await mountChangeRequests(box, 'P', api);
+  const { refresh } = await mountChangeRequests(box, 'P', api);
   const settle = () => new Promise((resolve) => setImmediate(resolve));
   const button = (text) => [...box.querySelectorAll('button')].find((b) => b.textContent === text);
   const press = async (text) => {
@@ -61,7 +61,7 @@ async function open(t, data, search = '') {
   };
   const active = () => document.activeElement;
   const unsaved = () => box.hasAttribute('data-unsaved');
-  return { document, box, state, button, press, field, set, submit, active, unsaved };
+  return { document, box, state, button, press, field, set, submit, active, unsaved, refresh };
 }
 
 test('1件もなければ登録の欄を開き、登録と採用を合わせて3回の操作で終える', async (t) => {
@@ -362,4 +362,44 @@ test('ほかの記録を読めないときは、残していない変更があ�
   const { box } = await open(t, view([row(1, { status: 'adopted', specs })], { unsound: 1 }));
   assert.match(box.textContent, /残さずに変わった分があるかを確かめられません/);
   assert.match(box.textContent, /1件は、どの版を使ったかを読めません.*自動で消していません/);
+});
+
+test('書きかけの間に採否の記録の文を消しても、依頼と理由の入力を残す', async (t) => {
+  const held = row(1, { status: 'held', impact: '影響', history: [past('held', '秘密')] });
+  const { state, press, set, field } = await open(t, view([held]));
+  await press('直す');
+  set('content', '直した依頼');
+  await press('保留');
+  set('decision-reason', '書きかけの理由');
+  await press('この記録の文を消す');
+  const history = [past('held', null, { erased: at })];
+  state.replies.push({ ...view([{ ...held, revision: 'r9', history }]), done: held.id });
+  await press('文を消す');
+  assert.deepEqual(
+    ['content', 'impact', 'decision-reason'].map((name) => field(name).value),
+    ['直した依頼', '影響', '書きかけの理由'],
+  );
+});
+
+test('タブへ戻ると別の画面の登録に追いつき、書きかけ・開いた場所・見ていた件数を残す', async (t) => {
+  const rows = Array.from({ length: 50 }, (_, i) => row(50 - i, { status: 'rejected' }));
+  const { box, state, press, set, field, refresh } = await open(t, view(rows));
+  await press('続きを表示（残り 30件）');
+  await press('＋ 変更要求を登録');
+  set('title', '書きかけ');
+  box.querySelector('[data-request="CR-id50"]').open = true;
+  state.data = view([row(51, { status: 'rejected' }), ...rows]);
+  const before = field('title');
+  before.focus();
+  await refresh();
+  assert.equal(field('title'), before, '入力中の欄を作り直さない');
+  before.blur();
+  await refresh();
+  assert.ok(box.querySelector('[data-request="CR-id51"]'));
+  assert.equal(field('title').value, '書きかけ');
+  assert.ok(box.querySelector('[data-request="CR-id50"]').open);
+  assert.equal(box.querySelectorAll('.ledger-entry').length, 40);
+  state.data = failure(500);
+  await refresh();
+  assert.equal(box.querySelectorAll('.ledger-entry').length, 40, '読めなければ今の表示を残す');
 });

@@ -232,3 +232,68 @@ for (const width of [1280, 360])
       assert.deepEqual(problems, []);
     },
   );
+
+for (const width of [1280, 360])
+  test('幅' + width + 'で、変える途中に決定の文を消しても、入力を黙って失わない', async (t) => {
+    const { repo, launch } = reviewWorkspace(t);
+    const { url, request } = await launch();
+    const post = async (path, data) => {
+      const response = await request('/api/' + path, data);
+      const body = await response.json();
+      assert.equal(response.status, 200, body.error);
+      return body;
+    };
+    const { activeProjectId: projectId } = await post('projects', {
+      ...{ action: 'create', directory: repo, name: '合成案件' },
+    });
+    const { decisions } = await post('ledger', {
+      ...{ projectId, action: 'addDecision', key: randomUUID(), date: '2027-01-03' },
+      ...{ content: '決定 目印の値', reason: '残したい理由', options: '残したい案' },
+    });
+    const page = await reviewPage(t, { viewport: { width, height: 800 }, bypassCSP: true });
+    page.setDefaultTimeout(10000);
+    const shot = (name) =>
+      process.env.SCREENSHOT_DIR &&
+      page.screenshot({ path: join(process.env.SCREENSHOT_DIR, name + '-' + width + '.png') });
+    const press = (name) => page.getByRole('button', { name, exact: true }).press('Enter');
+    const field = (name) => page.locator('#decisions [name="' + name + '"]');
+    const notice = page.locator('#decisions [data-notice]');
+    await page.goto(url.origin + '/ledger?view=decisions' + url.hash);
+    await page.locator('#decisions .ledger-entry > summary').press('Enter');
+    await press('D-1 を変える');
+    await field('content').fill('決定');
+    assert.equal(await page.getByRole('button', { name: 'D-1 の文を消す' }).count(), 0);
+    const guide = page.getByText(/D-1 の文を消すときは、先に記録するか/);
+    await guide.scrollIntoViewIfNeeded();
+    await shot('decisions-editing');
+
+    // 別の画面で文が消されたら、空になった欄を示し、消された値を戻さない。
+    const [{ id, revision }] = decisions;
+    await post('ledger', { projectId, action: 'eraseDecision', id, revision, approved: true });
+    await press('新しい決定として記録');
+    await page.getByText(/保存していません。.*「最新の内容を読み込む」を押して/).waitFor();
+    await press('最新の内容を読み込む');
+    await notice.getByText(/D-1 の文が消されました。.*「理由」「ほかの案」は空に/).waitFor();
+    const seen = await notice.evaluate((node) => {
+      const box = node.getBoundingClientRect();
+      const { scrollWidth, clientWidth } = globalThis.document.documentElement;
+      return box.top >= 0 && box.bottom <= globalThis.innerHeight && scrollWidth <= clientWidth;
+    });
+    assert.ok(seen);
+    await shot('decisions-erased-elsewhere');
+    assert.deepEqual(
+      [await field('content').inputValue(), await field('reason').inputValue()],
+      ['決定', ''],
+    );
+    assert.doesNotMatch(await page.locator('#decisions').innerText(), /目印の値|残したい/);
+    await page.addScriptTag({ content: axe });
+    const found = await page.evaluate(async () =>
+      (await globalThis.axe.run('main')).violations.map((row) => row.id),
+    );
+    assert.deepEqual(found, []);
+    await field('reason').fill('書き直した理由');
+    await press('新しい決定として記録');
+    await notice
+      .getByText(/^D-2 として記録しました。D-1 は置き換え済みとして残しています。$/)
+      .waitFor();
+  });

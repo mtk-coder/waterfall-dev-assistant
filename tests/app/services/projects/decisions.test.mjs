@@ -87,7 +87,10 @@ test('決定を変えると前の決定をそのまま残し、両方から置�
   assert.deepEqual(row(id).replaces, { id: first.id, number: 1 });
   assert.equal(row(id).replacedBy, null);
   // 別の画面で先に置き換わった決定は、もう一度置き換えない。
-  assert.throws(() => replace(first.id, { content: '別の案' }), /すでに D-2 に置き換わって/);
+  assert.throws(
+    () => replace(first.id, { content: '別の案' }),
+    /すでに D-2 に置き換わって.*「最新の内容を読み込む」/,
+  );
   assert.equal(project.decisions.length, 2);
   // 置き換えた側を読めなくなっても、前の決定を今の決定に見せない。
   project.decisions[1].date = 1;
@@ -142,6 +145,14 @@ test('リンク先の今の名前と状態を示し、削除されても決定�
     row(id).links.map((link) => link.state),
     ['unknown', 'now', 'unknown'],
   );
+  // 後のアプリが足した種類のリンクも、削除されたとは言い切らず、変えた後にも引き継ぐ。
+  project.documents.pop();
+  project.decisions.at(-1).links.push({ id: 'ISSUE-1', title: '課題', later: 1 });
+  const { linkIds } = row(next.id);
+  assert.equal(row(next.id).links.at(-1).state, 'unknown');
+  const kept = replace(next.id, { content: 'その次', linkIds });
+  assert.deepEqual(kept.links.at(-1), { id: 'ISSUE-1', title: '課題', later: 1 });
+  assert.equal(row(kept.id).links[0].state, 'deleted');
   assert.deepEqual(
     [view().materials.map((item) => item.id), view().requests],
     [['DESIGN-1', 'UML-1'], []],

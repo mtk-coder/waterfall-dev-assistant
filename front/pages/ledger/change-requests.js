@@ -55,7 +55,10 @@ export async function mountChangeRequests(root, projectId, api) {
   });
   const current = ({ base, edits }) => ({ ...base, ...edits });
   let data,
-    busy = false;
+    busy = false,
+    turn = 0,
+    opened = new Set(),
+    reached = step;
 
   // 共通ナビが、画面を離れる前の確認に使う。
   const mark = () =>
@@ -119,6 +122,7 @@ export async function mountChangeRequests(root, projectId, api) {
 
   async function request(path, options, text, place) {
     busy = true;
+    turn++;
     body.inert = true;
     place.textContent = text;
     try {
@@ -210,6 +214,9 @@ export async function mountChangeRequests(root, projectId, api) {
   function render(notice) {
     pending = notice;
     const { requests, unreadable, unsound } = data;
+    // 作り直しても、結果や移動で開いた変更要求と、続きに表示した件数を保つ。
+    const shownOpen = [...body.querySelectorAll('[data-request]')].filter((node) => node.open);
+    opened = new Set(shownOpen.map((node) => node.dataset.request));
     body.replaceChildren();
     if (drafts.has(adding)) body.append(form(adding));
     else {
@@ -258,13 +265,15 @@ export async function mountChangeRequests(root, projectId, api) {
     function add() {
       const nodes = requests.slice(shown, shown + step).map(entry);
       shown += nodes.length;
+      reached = Math.max(reached, shown);
       more.before(...nodes);
       more.textContent = '続きを表示（残り ' + (requests.length - shown) + '件）';
       more.hidden = shown >= requests.length;
       return nodes;
     }
     fold.element.append(more);
-    add();
+    do add();
+    while (shown < Math.min(reached, requests.length));
     // 結果、書きかけの入力、リンクで指定された変更要求は、続きにあっても見えるようにする。
     const needed = requests.findLastIndex(
       ({ id }) =>
@@ -301,7 +310,7 @@ export async function mountChangeRequests(root, projectId, api) {
     details.append(summary);
     const writing = [drafts, choices, reopens].some((map) => map.has(row.id));
     folds(details, row.id, undecided(row));
-    if (writing || pending?.id.endsWith(row.id)) details.open = true;
+    if (writing || opened.has(row.id) || pending?.id.endsWith(row.id)) details.open = true;
     details.append(
       spot(row.id, 'erase:' + row.id),
       el('p', '登録　' + signedText(row), 'signed'),
@@ -865,6 +874,15 @@ export async function mountChangeRequests(root, projectId, api) {
       wanted = id;
       const found = busy ? null : await load();
       if (found) go(found[0]);
+    },
+    // タブへ戻ったとき。操作を止めずに読み、その間に操作が始まっていれば反映しない。
+    async refresh() {
+      if (busy || !data) return;
+      const now = ++turn;
+      const path = '/api/ledger?' + new URLSearchParams({ projectId });
+      const next = await api(path, { cache: 'no-store' }).catch(() => null);
+      if (!next || turn !== now || body.contains(document.activeElement)) return;
+      render(take(next)[0]);
     },
   };
 }

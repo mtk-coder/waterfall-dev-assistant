@@ -251,3 +251,113 @@ test('タブへ戻って読み直しても、書きかけと開いた場所を�
   assert.ok(box.querySelector('[value="CR-2"]'));
   assert.match(box.textContent, /決定の一覧2件/);
 });
+
+test('変える入力欄を開いている間は「文を消す」を出さず、やめると戻る', async (t) => {
+  const rows = [row(2), row(1, { reason: '残したい理由', options: '残したい案' })];
+  const { box, press, set, field, button } = await open(t, view(rows));
+  await press('D-1 を変える');
+  set('content', '直した');
+  assert.equal(button('D-1 の文を消す'), undefined);
+  const entry = box.querySelector('[data-decision="DECISION-id1"]');
+  assert.match(entry.textContent, /D-1 の文を消すときは、先に記録するか「やめる」を押して/);
+  assert.deepEqual([field('reason').value, field('options').value], ['残したい理由', '残したい案']);
+  assert.ok(button('D-2 の文を消す'), 'ほかの決定の文は消せる');
+  await press('やめる');
+  assert.ok(button('D-1 の文を消す'));
+});
+
+test('ほかの決定の文を消しても、書きかけの入力は変わらない', async (t) => {
+  const rows = [row(2, { reason: '残したい理由' }), row(1)];
+  const { state, press, set, field } = await open(t, view(rows));
+  await press('D-2 を変える');
+  set('content', '直した');
+  await press('D-1 の文を消す');
+  const erased = row(1, { content: '', erased: at });
+  state.replies.push({ ...view([rows[0], erased]), done: erased.id });
+  await press('文を消す');
+  assert.deepEqual([field('content').value, field('reason').value], ['直した', '残したい理由']);
+});
+
+test('別の画面で文が消されたら、空になった欄を示し、消された値を戻さない', async (t) => {
+  const old = row(1, { reason: '秘密の理由', options: '秘密の案' });
+  const { box, state, press, set, submit, field, active } = await open(t, view([old]));
+  await press('D-1 を変える');
+  assert.match(box.querySelector('form').textContent, /D-1 の文は消えずに残ります/);
+  set('content', '自分の案');
+  state.replies.push(failure(409));
+  await submit();
+  const erased = {
+    ...old,
+    ...{ content: '', reason: '', options: '' },
+    erased: at,
+    revision: 'r9',
+  };
+  state.data = view([erased]);
+  await press('最新の内容を読み込む');
+  const told = /D-1 の文が消されました。.*「理由」「ほかの案」は空になりました.*書き直して/;
+  assert.match(active().textContent, told);
+  assert.doesNotMatch(box.textContent, /秘密|消えずに残ります/);
+  assert.deepEqual([field('content').value, field('reason').value], ['自分の案', '']);
+  // 後から読み直しても、記録するまで案内を残す。
+  await press('一覧を読み込み直す');
+  assert.match(box.querySelector('form').textContent, told);
+  const next = row(2, { replaces: { id: old.id, number: 1 } });
+  state.replies.push({ ...view([next, erased]), done: next.id });
+  await submit();
+  assert.equal(state.sent[1].reason, '');
+  assert.doesNotMatch(active().textContent, /前の文も残って/);
+});
+
+test('応答が届かなかった決定の文が別の画面で消されたら、送った値を入力欄へ戻さない', async (t) => {
+  for (const more of ['', '書き足した']) {
+    const { box, state, press, set, submit, field } = await open(t, view());
+    set('content', '秘密');
+    set('reason', '秘密の理由');
+    state.replies.push(new TypeError('network'));
+    await submit();
+    if (more) set('options', more);
+    const [{ key, date }] = state.sent;
+    state.data = view([row(1, { id: 'DECISION-' + key, date, content: '', erased: at })]);
+    await press('最新の内容を読み込む');
+    assert.match(box.textContent, /D-1 として記録され、その後に別の画面で文が消されていました/);
+    if (!more) assert.equal(box.querySelector('form'), null);
+    else
+      assert.deepEqual(
+        ['content', 'reason', 'options'].map((name) => field(name).value),
+        ['', '', more],
+      );
+  }
+});
+
+test('取りやめ方と、今の決定を消す前に書き直せることを画面で知らせる', async (t) => {
+  const old = row(1, { replacedBy: { id: 'DECISION-id2', number: 2 } });
+  const { box, press, active } = await open(t, view([row(2), old]));
+  assert.match(box.textContent, /決定は削除できません。取りやめるときも/);
+  await press('D-2 を変える');
+  assert.match(box.querySelector('form').textContent, /取りやめるときは.*取りやめることを書/);
+  await press('やめる');
+  await press('D-2 の文を消す');
+  assert.match(active().textContent, /残したい内容があれば、先に「D-2 を変える」で値を除いて記録/);
+  await press('やめる');
+  await press('D-1 の文を消す');
+  assert.doesNotMatch(active().textContent, /先に「/);
+});
+
+test('名前を消した古い決定があっても、リンク先の名前を入力欄に示す', async (t) => {
+  const link = { id: 'SPEC-9', type: 'SPEC', state: 'deleted', changed: false };
+  const linked = (number, title, more) =>
+    row(number, { linkIds: ['SPEC-9'], links: [{ ...link, title }], ...more });
+  const old = linked(1, '', { erased: at, replacedBy: { id: 'DECISION-id2', number: 2 } });
+  const { box, press } = await open(t, view([linked(2, '返却'), old]));
+  await press('D-2 を変える');
+  const input = box.querySelector('[value="SPEC-9"]');
+  assert.match(input.parentElement.textContent, /仕様書「返却」（一覧にない）/);
+});
+
+test('続きを表示した後に読み直しても、見ていた件数を保つ', async (t) => {
+  const rows = Array.from({ length: 70 }, (_, i) => row(70 - i));
+  const { box, press } = await open(t, view(rows));
+  await press('続きを表示（残り 50件）');
+  await press('一覧を読み込み直す');
+  assert.equal(box.querySelectorAll('.ledger-entry').length, 40);
+});

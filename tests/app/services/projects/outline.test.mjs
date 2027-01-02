@@ -52,7 +52,10 @@ test('表示した後に別の画面で変わったら保存せず、同じ内�
   const { view, save } = sample(t);
   const { revision } = view();
   save({ purpose: '別の画面' });
-  assert.throws(() => save({ revision, purpose: '自分' }), /表示した後に/);
+  assert.throws(
+    () => save({ revision, purpose: '自分' }),
+    /表示した後に.*「最新の内容を読み込む」/,
+  );
   assert.equal(view().values.purpose, '別の画面');
   save({ revision, purpose: '別の画面' });
   assert.equal(view().changes.length, 1);

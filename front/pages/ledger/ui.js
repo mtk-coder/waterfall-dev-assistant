@@ -3,8 +3,11 @@ import { mountChangeRequests } from '/static/pages/ledger/change-requests.js';
 import { mountDecisions } from '/static/pages/ledger/decisions.js';
 import { mountOutline } from '/static/pages/ledger/outline.js';
 
-// タブごとの欄と、その中身を作る処理。記録の種類を足すときは、ここ、layouts/routes.js、ledger.html、
-// サーバーの server/ledger.mjs へ足す。mount は、タブへ戻ったときに呼ぶ refresh を返せる。
+// タブごとの欄と、その中身を作る処理。mount は、タブへ戻ったときに呼ぶ refresh を返す。
+// 記録の種類を足すときは、次へも足す。
+// - 画面：layouts/routes.js、ledger.html、ui.css（引数を省略した画面で隠す指定）
+// - サーバー：server/ledger.mjs の views、server/web.mjs（画面のファイルの登録）
+// - 案件に保存欄を足すとき：storage/versions.mjs の projectFields、services/projects/backup.mjs の areas
 const tabs = {
   requests: { panel: 'change-requests', mount: mountChangeRequests },
   decisions: { panel: 'decisions', mount: mountDecisions },

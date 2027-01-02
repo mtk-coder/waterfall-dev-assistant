@@ -28,6 +28,7 @@ const filled = (values) => Object.values(values).some((value) => value);
 export async function mountOutline(root, projectId, api) {
   let data;
   let draft = null;
+  let reached = step;
 
   function take(next) {
     data = next;
@@ -206,12 +207,15 @@ export async function mountOutline(root, projectId, api) {
         return line;
       });
       shown += nodes.length;
+      reached = Math.max(reached, shown);
       list.append(...nodes);
       more.textContent = '続きを表示（残り ' + (changes.length - shown) + '件）';
       more.hidden = shown >= changes.length;
       return nodes;
     }
-    add();
+    // 続きを表示した後に作り直しても、見ていた件数を保つ。
+    do add();
+    while (shown < Math.min(reached, changes.length));
     const at = desk.pending()?.id.split('change:')[1];
     while (at && shown < changes.length && changes[shown - 1].index > Number(at)) add();
     fold.element.append(list, more);
