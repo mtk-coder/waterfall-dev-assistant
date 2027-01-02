@@ -246,9 +246,68 @@ test('登録と採否の処理を読み込むのは画面用の処理だけで�
     .filter((path) => path.endsWith('.mjs'))
     .filter((path) => /\/ledger\.mjs'/.test(readFileSync(new URL(path, app), 'utf8')));
   assert.deepEqual(users.sort(), ['server/design.mjs', 'server/ledger.mjs']);
-  const writers = readdirSync(app, { recursive: true })
-    .map((path) => path.replaceAll('\\', '/'))
-    .filter((path) => path.endsWith('.mjs'))
-    .filter((path) => /\.changeRequests =/.test(readFileSync(new URL(path, app), 'utf8')));
-  assert.deepEqual(writers, ['services/projects/ledger.mjs']);
+  const matched = (pattern) =>
+    readdirSync(app, { recursive: true })
+      .map((path) => path.replaceAll('\\', '/'))
+      .filter((path) => path.endsWith('.mjs'))
+      .filter((path) => pattern.test(readFileSync(new URL(path, app), 'utf8')));
+  assert.deepEqual(matched(/\.changeRequests =/), ['services/projects/ledger.mjs']);
+  for (const name of ['decisions', 'outline']) {
+    assert.deepEqual(matched(new RegExp('/' + name + "\\.mjs'")), ['server/ledger.mjs']);
+    assert.deepEqual(matched(new RegExp('\\.' + name + '\\b')), [
+      'services/projects/' + name + '.mjs',
+    ]);
+  }
+});
+
+test('決定事項と目的・範囲は案件ごとに残り、案件を切り替えると内容も切り替わる', (t) => {
+  const { c, ledger, create, save, request, project, projectId } = prepare(t);
+  const spec = create('SPEC', '貸出', '一');
+  const before = project();
+  const view = (name, id = projectId) => ledger(undefined, { projectId: id, view: name });
+  assert.deepEqual(
+    [view('decisions').decisions, view('outline').values],
+    [[], { purpose: '', scope: '', excluded: '' }],
+  );
+  assert.deepEqual(project(), before, '見ただけでは何も作らない');
+  const key = randomUUID();
+  const made = ledger({
+    ...{ action: 'addDecision', key, date: '2027-01-01', content: '紙をやめる' },
+    linkIds: [spec.id],
+  });
+  assert.equal(made.done, 'DECISION-' + key);
+  assert.equal(made.decisions[0].links[0].title, '貸出');
+  const { revision } = view('outline');
+  const saved = ledger({ action: 'saveOutline', revision, purpose: '手間を減らす' });
+  assert.deepEqual([saved.done, saved.values.purpose], ['outline', '手間を減らす']);
+  const { decisions, outline, ...rest } = project();
+  assert.deepEqual([rest, decisions.length, outline.changes.length], [before, 1, 1]);
+
+  // リンク先の変更要求は今の採否を、削除した資料は当時の名前を示す。
+  const wanted = request([]);
+  assert.equal(view('decisions').requests[0].id, wanted);
+  updateProjects(c, (db) => {
+    const [project] = db.projects;
+    for (const name of ['plans', 'tasks', 'links']) project[name] = [];
+    project.records = project.records.filter((item) => item.id.startsWith('SPEC-'));
+  });
+  save({ action: 'delete', id: spec.id });
+  const [{ content, links }] = view('decisions').decisions;
+  assert.deepEqual([content, links[0].title, links[0].state], ['紙をやめる', '貸出', 'deleted']);
+
+  for (const body of [{}, { action: 'addDecision' }, { action: 'saveOutline', purpose: '別' }])
+    assert.throws(() => ledger({ projectId: 'x', ...body }), /変わりました/);
+  for (const name of ['', 'toString', 'x']) assert.throws(() => view(name), /不明な記録の種類/);
+
+  const other = { ...project(), id: 'PROJECT-b', name: '別の案件', documents: [], records: [] };
+  for (const name of ['decisions', 'outline', 'changeRequests']) delete other[name];
+  const pick = (id) => updateProjects(c, (db) => void (db.activeProjectId = id));
+  updateProjects(c, (db) => void db.projects.push(other));
+  pick(other.id);
+  assert.throws(() => view('decisions'), /作業中のプロジェクトが変わりました/);
+  const [shown, empty] = [view('decisions', other.id), view('outline', other.id)];
+  assert.deepEqual([shown.decisions, shown.materials, empty.changes], [[], [], []]);
+  pick(projectId);
+  assert.equal(view('decisions').decisions.length, 1);
+  assert.equal(view('outline').values.purpose, '手間を減らす');
 });

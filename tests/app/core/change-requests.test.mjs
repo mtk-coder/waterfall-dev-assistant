@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   requestIndex,
+  requestLabels,
   requestVersions,
   soundRequest,
   unsoundRequests,
@@ -102,4 +103,12 @@ test('索引を使っても、記録を1件ずつたどった結果と変わら�
   const index = requestIndex({ changeRequests: rows });
   for (let i = 0; i < 50; i++) index.reasons({ specId: 'SPEC-1', from: a, to: c });
   assert.equal(reads, 2);
+});
+
+test('ほかの記録から指すための番号・題名・今の採否を返し、読めない記録は含めない', () => {
+  const row = { ...request(1, []), history: [{ decision: 'held' }] };
+  const shown = [{ id: 'CR-1', number: 1, title: '題名1', status: 'held' }];
+  const broken = [null, 'x', { ...row, title: 1 }, { ...row, number: '1' }, { ...row, history: 1 }];
+  assert.deepEqual(requestLabels({ changeRequests: [row, ...broken] }), shown);
+  assert.deepEqual([requestLabels({}), requestLabels({ changeRequests: null })], [[], []]);
 });

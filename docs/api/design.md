@@ -61,9 +61,11 @@ JSON に projectId と action を指定する。登録と更新は保存後の�
 
 応答は `done`（対象の ID）と、更新後の一覧。
 
-## 変更要求
+## 案件の記録
 
-[変更要求](../features/ledger.md)は `/api/ledger` で扱う。projectId が作業中の案件と違えば HTTP 409。JSON は 1 MiB まで。通常起動だけで使える。
+[案件の記録](../features/ledger.md)は `/api/ledger` で扱う。projectId が作業中の案件と違えば HTTP 409。JSON は 1 MiB まで。通常起動だけで使える。GET の `view` で記録の種類（`requests`、`decisions`、`outline`）を選び、省略時は requests。POST の応答は `done`（対象の ID。目的・範囲は `outline`）と、操作した種類の更新後の内容。
+
+### 変更要求
 
 `GET ?projectId=p` は `{requests, specs, signer, limits, unreadable, unsound}` を返す。requests は新しい順で、各行に status（open、adopted、rejected、held）、specs（対象と、直した仕様書ごとの edits・比較元 base・採用後に残していない変更があるか untracked、記録を読めず確かめられないか unclear）、history（新しい順。写しがない採否には、同じ依頼の写しを持つ記録の位置 requestAt と、その文を消したか requestErased を付ける。requestAt が null なら今の依頼に対する採否）、damaged（一部を読めない）、照合値 revision と shown を付ける。shown は対象の仕様書の本文の版も含む。未決と保留の行の specs には、要件対応表から数えた links（`{designs, changes, tests}`。読めなければ null）を付ける。
 
@@ -75,11 +77,33 @@ JSON に projectId と action を指定する。登録と更新は保存後の�
 | reopenRequest | id, revision, reason | 採用か不採用を取り消し、未決に戻す |
 | eraseReason | id, revision, index, approved | これまでの採否の1件から、理由と採否を決めた時の依頼の文を消す。approved は true |
 
-revision か shown が今と違うとき、今の採否では行えない操作、一部を読めない変更要求への操作は、HTTP 409 で何も保存しない。応答は `done`（対象の ID）と、更新後の一覧。
+revision か shown が今と違うとき、今の採否では行えない操作、一部を読めない変更要求への操作は、HTTP 409 で何も保存しない。
 
 update に `seen`（表示していた本文の版。仕様書は `designChecks.specs`、ほかの資料は `GET /api/design?projectId=p` の `versions` の値）を付けると、今の本文が違うときは HTTP 409 で保存しない。送った本文と今の本文が同じなら拒まない。seen がなければ照合しない。
 
 仕様書の本文の変更を変更要求に残すときは、`POST /api/design` の update に `changeRequest: {id, seen}` を付ける。seen は表示していた仕様書の版（`designChecks.specs` の値）。採用した状態でない、対象でない、版が違うときは HTTP 409 で、本文も保存しない。応答の `changeRequest` は `{id, number, base}` で、base は比較元にする版（本文が残っていなければ null）。本文の版が変わらなければ null。採用した変更要求があれば、`GET /api/design?projectId=p` に `changeRequests`（id、number、title、specIds）を付ける。
+
+### 決定事項
+
+`GET ?projectId=p&view=decisions` は `{decisions, materials, requests, signer, limits, unreadable}` を返す。decisions は新しい順で、各行に照合値 revision、置き換えた決定 replaces と置き換えられた決定 replacedBy（`{id, number}` か null）、links（今の名前、状態 state は now・deleted・unknown、記録後に本文が変わったか changed、変更要求は number と status）を付ける。materials と requests はリンク先に選べる資料と変更要求。
+
+| POST の action | 入力 | 動作 |
+| --- | --- | --- |
+| addDecision | key, date, content, reason, options, linkIds, replaces, revision | 記録する。key は画面が記録ごとに作る UUID で、同じ key と内容の再送では増やさない。replaces と、その決定の revision を付けると、前の決定を置き換える |
+| eraseDecision | id, revision, approved | 決めたこと・理由・ほかの案と、リンク先の名前の写しを消す。approved は true |
+
+すでに置き換わった決定への addDecision と、revision が今と違う操作は、HTTP 409 で何も保存しない。
+
+### 目的・範囲
+
+`GET ?projectId=p&view=outline` は `{values, changes, revision, signer, limit, unreadable}` を返す。values は purpose、scope、excluded。changes は新しい順の `{index, at, name, before, erased}` で、before は変えた欄の前の文。
+
+| POST の action | 入力 | 動作 |
+| --- | --- | --- |
+| saveOutline | revision, purpose, scope, excluded | 保存し、変えた欄の前の文を残す。今と同じ内容なら何も変えない |
+| eraseOutline | revision, index, approved | 前の文を1件分消す。approved は true |
+
+revision が今と違えば HTTP 409 で何も保存しない。
 
 ### リクエストの大きさ
 
