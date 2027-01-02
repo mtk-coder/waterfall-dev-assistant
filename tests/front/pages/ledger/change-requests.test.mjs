@@ -354,7 +354,7 @@ test('採否ごとに、何に対する採否だったかを示す', async (t) =
   assert.doesNotMatch(lines[1], /決めた時の依頼/);
   assert.match(lines[2], /決めた時の依頼の文は消しました/);
   assert.match(lines[3], /前の依頼/);
-  assert.match(lines[4], /次の記録と同じです。「採用」/);
+  assert.match(lines[4], /後の記録と同じです。「採用」/);
 });
 
 test('ほかの記録を読めないときは、残していない変更があるとは言い切らない', async (t) => {

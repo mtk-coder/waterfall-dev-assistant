@@ -1573,6 +1573,23 @@ test('変更要求が使う版は自動で消さず、一部でも壊れてい�
   for (const value of [null, 'x', 1, row]) assert.deepEqual(choose(value), []);
 });
 
+test('決定事項が控える照合値は、資料の古い版を残す理由にしない', (t) => {
+  const { c, create, update, list } = prepare(t);
+  const { id } = create('SPEC', '甲', 'x0');
+  for (const content of ['x1', 'x2']) update(id, { content });
+  const db = readProjects(c);
+  const limits = { versions: 0, bytes: 0 };
+  const choose = () =>
+    transaction(c, (sql) => expendable(sql, db, db.projects[0], limits)).rows.map((row) => row.no);
+  const before = choose();
+  const links = list(id).map(({ digest: version }) => ({ id, title: '甲', version }));
+  for (const decisions of [[{ id: 'DECISION-1', links }], 'x', null]) {
+    Object.assign(db.projects[0], { decisions, outline: { purpose: links[0].version } });
+    assert.deepEqual(choose(), before);
+  }
+  assert.ok(before.includes(1));
+});
+
 test('資料を削除すると変更要求だけが使う版は消え、基準の版が使う版は残り、変更要求の記録は変えない', (t) => {
   const { home, create, update, save, edit, old, list, project } = prepare(t);
   for (const later of [false, true]) {

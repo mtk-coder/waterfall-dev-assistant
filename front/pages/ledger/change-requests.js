@@ -1,6 +1,7 @@
 import { createFold, entryFolds, reveal } from '/static/shared/fold.js';
 import { signedText, signerNote } from '/static/shared/signoff.js';
 import { el } from '/static/utils/dom.js';
+import { anchor, button, clean, residue, same, status } from '/static/pages/ledger/parts.js';
 
 const states = { open: '未決', adopted: '採用', rejected: '不採用', held: '保留' };
 const entries = { ...states, reopened: '採否の取り消し' };
@@ -19,30 +20,8 @@ const names = {
   impact: '影響',
   specIds: '対象の仕様書',
 };
-const residue =
-  '控え、データベースのファイルの空き領域などには、同じ値が残ることがあります。漏れて困る値は、発行元で無効にするか変更してください。';
 
-function button(text, click, className) {
-  const node = el('button', text, className);
-  node.type = 'button';
-  node.onclick = click;
-  return node;
-}
-function anchor(text, path, query) {
-  const node = el('a', text);
-  node.href = path + '?' + new URLSearchParams(query) + document.defaultView.location.hash;
-  return node;
-}
-function status() {
-  const node = el('p');
-  node.setAttribute('role', 'status');
-  node.tabIndex = -1;
-  return node;
-}
 const label = (row) => 'CR-' + row.number;
-const clean = (value) => value.replace(/\r\n?/g, '\n').trim();
-const same = (a, b) =>
-  Array.isArray(a) ? JSON.stringify(a.toSorted()) === JSON.stringify(b.toSorted()) : a === b;
 
 // 変更要求の登録と採否。登録しなくても仕様書は直せる。結果は、操作した場所の近くに示す。
 export async function mountChangeRequests(root, projectId, api) {
@@ -641,7 +620,7 @@ export async function mountChangeRequests(root, projectId, api) {
         line.append(
           el(
             'p',
-            '採否を決めた時の依頼は、次の記録と同じです。「' +
+            '採否を決めた時の依頼は、後の記録と同じです。「' +
               entries[shared.decision] +
               '」　' +
               signedText(shared),
@@ -855,7 +834,7 @@ export async function mountChangeRequests(root, projectId, api) {
     return fold.element;
   }
 
-  const wanted = new URLSearchParams(document.defaultView.location.search).get('request');
+  let wanted = new URLSearchParams(document.defaultView.location.search).get('request');
   const first = async () => {
     if (!(await load())) {
       body.replaceChildren(button('一覧を読み込み直す', first));
@@ -863,17 +842,29 @@ export async function mountChangeRequests(root, projectId, api) {
     }
     // 1件もなければ、登録の欄を開いておく。
     if (!data.requests.length && !data.unreadable) drafts.set(adding, blank());
+    go();
+  };
+  // wanted の変更要求へ移る。なければ理由を示す。
+  function go(notice) {
     const found = data.requests.find((row) => row.id === wanted);
     render(
       wanted && !found
         ? { id: 'top', text: '指定された変更要求が見つかりません。一覧から選び直してください。' }
-        : undefined,
+        : notice,
     );
     if (!found) return;
     const summary = find(wanted, 'summary');
     reveal(summary);
     summary.focus({ preventScroll: true });
     summary.scrollIntoView?.({ block: 'center' });
-  };
+  }
   await first();
+  return {
+    // ほかのタブのリンクから移るとき。別の画面で登録した分も見えるよう、読み直してから移る。
+    async open(id) {
+      wanted = id;
+      const found = busy ? null : await load();
+      if (found) go(found[0]);
+    },
+  };
 }

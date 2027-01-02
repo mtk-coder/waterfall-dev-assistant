@@ -110,6 +110,7 @@ const lists = {
   '/settings?view=storage': ['控えに入るもの・入らないもの', '控えから戻す手順'],
   '/knowledge?view=search': ['事例 2件'],
   '/ledger?view=requests': ['対象の仕様書（任意） 0 / 2件を選択', '変更要求の一覧 0件'],
+  '/ledger?view=decisions': ['関係する資料・変更要求（任意） 0 / 4件を選択', '決定の一覧 0件'],
 };
 
 // 画面の HTML にはじめからある枠と入力欄は除き、表示時に増えた同種の項目が並ぶ場所を一覧とみなす。

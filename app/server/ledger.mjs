@@ -1,3 +1,4 @@
+import { addDecision, decisionView, eraseDecision } from '../services/projects/decisions.mjs';
 import {
   createRequest,
   decideRequest,
@@ -6,6 +7,7 @@ import {
   reopenRequest,
   updateRequest,
 } from '../services/projects/ledger.mjs';
+import { eraseOutline, outlineView, saveOutline } from '../services/projects/outline.mjs';
 import { matrix } from '../services/review/traceability.mjs';
 import { readWithVersions, updateProjects } from '../storage/projects.mjs';
 import { versionIndex } from '../storage/versions.mjs';
@@ -16,14 +18,6 @@ function active(db, projectId) {
   if (!project) throw new Error('作業中のプロジェクトが変わりました。再読み込みしてください。');
   return project;
 }
-
-const actions = {
-  createRequest,
-  updateRequest,
-  decideRequest,
-  reopenRequest,
-  eraseReason,
-};
 
 // 採否を決める前の変更要求に、対象の仕様書へ今つながっている件数を、要件対応表から添える。
 function withLinks(project, view) {
@@ -56,23 +50,40 @@ function withLinks(project, view) {
   return view;
 }
 
-// 登録と採否は、人が画面で行う。MCP と AI の結果の反映には、この操作を足さない。
+// 記録の種類ごとの一覧と操作。種類を足すときは、ここへ足す。add は、読んだ後に保存の外で添える値。
+const views = {
+  requests: {
+    read: (db, project, sql) => overview(db, project, versionIndex(sql, project.id)),
+    add: withLinks,
+    actions: { createRequest, updateRequest, decideRequest, reopenRequest, eraseReason },
+  },
+  decisions: { read: decisionView, actions: { addDecision, eraseDecision } },
+  outline: { read: outlineView, actions: { saveOutline, eraseOutline } },
+};
+
+// 登録、採否、決定は、人が画面で行う。MCP と AI の結果の反映には、この操作を足さない。
 export function handle({ c, method, url, body }) {
   if (url.pathname !== '/api/ledger' || !['GET', 'POST'].includes(method)) return;
   if (!c.sqlite) throw new Error('案件の記録は、通常起動でのみ使えます。');
-  const read = (db, sql, projectId) => {
-    const project = active(db, projectId);
-    return [project, overview(db, project, versionIndex(sql, project.id))];
-  };
-  if (method === 'GET')
-    return withLinks(
-      ...readWithVersions(c, (db, sql) => read(db, sql, url.searchParams.get('projectId'))),
+  const finish = ({ add }, project, shown) => (add ? add(project, shown) : shown);
+  if (method === 'GET') {
+    const name = url.searchParams.get('view') ?? 'requests';
+    const view = Object.hasOwn(views, name) && views[name];
+    if (!view) throw new Error('不明な記録の種類です。');
+    return finish(
+      view,
+      ...readWithVersions(c, (db, sql) => {
+        const project = active(db, url.searchParams.get('projectId'));
+        return [project, view.read(db, project, sql)];
+      }),
     );
-  const [done, project, view] = updateProjects(c, (db, sql) => {
+  }
+  const [done, view, project, shown] = updateProjects(c, (db, sql) => {
     const project = active(db, body?.projectId);
-    if (!Object.hasOwn(actions, body.action)) throw new Error('不明な操作です。');
-    const { id } = actions[body.action](db, project, body);
-    return [id, ...read(db, sql, body.projectId)];
+    const view = Object.values(views).find(({ actions }) => Object.hasOwn(actions, body.action));
+    if (!view) throw new Error('不明な操作です。');
+    const { id } = view.actions[body.action](db, project, body);
+    return [id, view, project, view.read(db, project, sql)];
   });
-  return { done, ...withLinks(project, view) };
+  return { done, ...finish(view, project, shown) };
 }

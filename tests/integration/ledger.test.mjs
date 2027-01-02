@@ -9,7 +9,9 @@ import { isolated, serve } from '../helpers/sqlite.mjs';
 import { textVersion } from '../../app/core/version.mjs';
 import { catalog } from '../../app/services/review/tools.mjs';
 import { gateSummary, gateTool } from '../../app/services/tasks/phase-gate.mjs';
+import { addDecision } from '../../app/services/projects/decisions.mjs';
 import { createRequest, decideRequest, overview } from '../../app/services/projects/ledger.mjs';
+import { outlineView, saveOutline } from '../../app/services/projects/outline.mjs';
 import { openRegistry, readProjects, updateProjects } from '../../app/storage/projects.mjs';
 
 const paths = ['traceability', 'ai-rules', 'inspection', 'security', 'phase-decisions'];
@@ -169,12 +171,48 @@ test('2つの実サーバーから同時に登録・採否・保存しても、�
     [[requirements[0].id, 'missing']],
   );
 
+  // 送り直した決定は1件、同じ決定の同時の置き換えは先の1件だけを残す。目的・範囲も同じ。
+  const both = (body) =>
+    Promise.all(servers.map((server, n) => send(server, 'ledger', { projectId, ...body(n) })));
+  const decide = { action: 'addDecision', date: '2027-01-01', linkIds: [spec.id, id] };
+  const twice = { ...decide, key: randomUUID(), content: '目印の決定' };
+  assert.deepEqual(
+    (await both(() => twice)).map((row) => row.status),
+    [200, 200],
+  );
+  const view = async (name) => call(b, 'ledger' + query + '&view=' + name);
+  const [old] = (await view('decisions')).decisions;
+  const next = await both((n) => ({
+    ...{ ...decide, key: randomUUID(), content: '目印の次の決定' + n },
+    ...{ replaces: old.id, revision: old.revision },
+  }));
+  assert.deepEqual(next.map((row) => row.status).sort(), [200, 409]);
+  // 前を指さない決定は、同時でもどちらも残る。
+  await both((n) => ({ ...decide, key: randomUUID(), content: '目印の別の決定' + n }));
+  const { decisions } = project();
+  assert.deepEqual(
+    decisions.map((row) => [row.number, row.replaces]),
+    [
+      [1, null],
+      [2, old.id],
+      [3, null],
+      [4, null],
+    ],
+  );
+  const { revision } = await view('outline');
+  const wrote = await both((n) => ({ action: 'saveOutline', revision, purpose: '目印の目的' + n }));
+  assert.deepEqual(wrote.map((row) => row.status).sort(), [200, 409]);
+  const { outline } = project();
+  assert.equal(outline.purpose, '目印の目的' + wrote.findIndex((row) => row.status === 200));
+  assert.equal(outline.changes.length, 1);
+
   const [last] = await results();
   for (const [path, text] of Object.entries(last)) assert.equal(/目印|CR-/.test(text), false, path);
-  assert.equal(/目印|CR-/.test(JSON.stringify({ ...project(), changeRequests: [] })), false);
+  const rest = { ...project(), changeRequests: [], decisions: [], outline: {} };
+  assert.equal(/目印|CR-/.test(JSON.stringify(rest)), false);
 });
 
-test('変更要求の記録は、AI へ送る内容・Tool の結果・要約に入れず、Tool から採否もできない', async (t) => {
+test('案件の記録は、AI へ送る内容・Tool の結果・要約に入れず、Tool から採否もできない', async (t) => {
   const file = 'long.txt';
   const app = await start(t, (root) => {
     writeFileSync(join(root, file), 'one\ntwo\n');
@@ -224,19 +262,28 @@ test('変更要求の記録は、AI へ送る内容・Tool の結果・要約に
     });
     const [{ id, shown }] = overview(db, project, find).requests;
     decideRequest(db, project, { id, shown, decision: 'adopted', reason: '目印の採否' });
+    addDecision(db, project, {
+      ...{ key: randomUUID(), date: '2027-01-01', content: '目印の決定', reason: '目印の根拠' },
+      ...{ options: '目印の案', linkIds: ['SPEC-a', id] },
+    });
+    const { revision } = outlineView(db, project);
+    saveOutline(db, project, { revision, purpose: '目印の目的', excluded: '目印の範囲外' });
     return overview(db, project, find).requests;
   });
   assert.deepEqual([row.status, row.name], ['adopted', '目印の名前']);
-  assert.equal(await outputs(), before, '登録と採否の前後で同じ');
+  assert.equal(await outputs(), before, '登録と採否、決定、目的・範囲の前後で同じ');
+  assert.doesNotMatch(before, /目印/);
 
-  for (const tool of catalog) assert.doesNotMatch(tool.name, /ledger|change_request|decide/i);
-  const saved = app.project().changeRequests;
-  for (const name of ['decideRequest', 'createRequest', 'decide_change_request']) {
+  for (const tool of catalog)
+    assert.doesNotMatch(tool.name, /ledger|change_request|decide|decision|outline/i);
+  const records = ({ changeRequests, decisions, outline }) => [changeRequests, decisions, outline];
+  const saved = records(app.project());
+  for (const name of ['decideRequest', 'createRequest', 'addDecision', 'saveOutline']) {
     const { status } = await app.call('/api/implementation/tools/call', {
       name,
       arguments: { ...app.ids, id: row.id, decision: 'rejected', reason: '不要' },
     });
     assert.notEqual(status, 200, name);
   }
-  assert.deepEqual(app.project().changeRequests, saved);
+  assert.deepEqual(records(app.project()), saved);
 });

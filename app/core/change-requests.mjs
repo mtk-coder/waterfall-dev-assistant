@@ -40,6 +40,18 @@ export function statusOf({ history }) {
   return isDecision(last) ? last : 'open';
 }
 
+// ほかの記録から変更要求を指すときに示す、番号・題名・今の採否。読めない記録は含めない。
+export const requestLabels = (project) =>
+  savedRequests(project)
+    .filter(
+      (row) =>
+        isRecord(row) &&
+        [row.id, row.title].every((value) => typeof value === 'string') &&
+        Number.isSafeInteger(row.number) &&
+        Array.isArray(row.history),
+    )
+    .map((row) => ({ id: row.id, number: row.number, title: row.title, status: statusOf(row) }));
+
 // 一覧1回につき1度だけ作る索引。記録の検査と、仕様書ごとの並べ替えを繰り返さない。
 export function requestIndex(project) {
   const saved = savedRequests(project);

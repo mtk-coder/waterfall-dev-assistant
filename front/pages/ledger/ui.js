@@ -1,13 +1,22 @@
 import { api } from '/static/api/client.js';
 import { mountChangeRequests } from '/static/pages/ledger/change-requests.js';
+import { mountDecisions } from '/static/pages/ledger/decisions.js';
+import { mountOutline } from '/static/pages/ledger/outline.js';
 
-// タブごとの欄と、その中身を作る処理。記録の種類を足すときは、ここと layouts/routes.js へ足す。
-const tabs = { 'change-requests': mountChangeRequests };
+// タブごとの欄と、その中身を作る処理。記録の種類を足すときは、ここ、layouts/routes.js、ledger.html、
+// サーバーの server/ledger.mjs へ足す。mount は、タブへ戻ったときに呼ぶ refresh を返せる。
+const tabs = {
+  requests: { panel: 'change-requests', mount: mountChangeRequests },
+  decisions: { panel: 'decisions', mount: mountDecisions },
+  outline: { panel: 'outline', mount: mountOutline },
+};
+const first = 'requests';
 
 const $ = (id) => document.getElementById(id);
 const nav = $('app-nav');
 const message = $('status');
 let projectId;
+const mounted = new Map();
 
 function stop(text, reload = true) {
   $('workspace').hidden = true;
@@ -16,6 +25,27 @@ function stop(text, reload = true) {
   $('reload').hidden = !reload;
   $('projects').hidden = false;
   message.focus();
+}
+
+// 初めて見たときに読み込む。戻ったときは、ほかのタブと別の画面の変更に追いつく。入力は残る。
+async function open() {
+  if (!projectId || $('workspace').hidden) return;
+  const view = document.body.dataset.view || first;
+  const tab = tabs[view];
+  if (!tab) return;
+  if (mounted.has(view)) return (await mounted.get(view))?.refresh?.();
+  mounted.set(view, tab.mount($(tab.panel), projectId, api, { openRequest }));
+  await mounted.get(view);
+}
+// 決定のリンクから、書きかけを残したまま変更要求のタブへ移る。
+async function openRequest(id) {
+  const view = document.defaultView;
+  const url = new URL(location.href);
+  url.searchParams.set('request', id);
+  view.history.replaceState(view.history.state, '', url);
+  document.dispatchEvent(new view.CustomEvent('ach:workflow', { detail: 'requests' }));
+  await open();
+  await (await mounted.get('requests')).open(id);
 }
 
 // 表示を始めたときの案件を固定する。案件を切り替えると、共通ナビが画面を読み直す。
@@ -35,12 +65,13 @@ function sync() {
   if (!projectId) return stop('プロジェクトを選択してください。', false);
   message.hidden = true;
   $('workspace').hidden = false;
-  for (const [id, mount] of Object.entries(tabs)) mount($(id), projectId, api);
+  open();
 }
 
 $('projects').href = '/projects' + location.hash;
 $('reload').onclick = () => location.reload();
 document.addEventListener('ach:project-state', sync);
+document.addEventListener('ach:screen', open);
 // 共通ナビの移動は、ナビが先に確かめる。再読み込みと、ブラウザーを閉じるときだけここで確かめる。
 document.defaultView.addEventListener('beforeunload', (event) => {
   if ($('workspace').querySelector('[data-unsaved]')) event.preventDefault();

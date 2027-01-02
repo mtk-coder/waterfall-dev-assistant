@@ -10,6 +10,11 @@ main input {
 main a {
   color: var(--accent);
 }
+/* 引数を省略した画面には、最初のタブだけを出す。 */
+body:not([data-view='decisions']) #decisions,
+body:not([data-view='outline']) #outline {
+  display: none;
+}
 main button:hover:enabled {
   border-color: var(--accent);
 }
@@ -44,7 +49,8 @@ body main .ledger-entry > summary > h4.fold-title {
 .version-state[data-status='held'] {
   color: #ffda92;
 }
-.version-state[data-status='rejected'] {
+.version-state[data-status='rejected'],
+.version-state[data-status='replaced'] {
   color: var(--muted);
 }
 .ledger-entry h5 {

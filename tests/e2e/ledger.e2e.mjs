@@ -183,12 +183,14 @@ for (const width of [1280, 360])
     // 保存すると、直す前の版を比較元にして影響分析が開く。
     await page.getByText(/変更要求 CR-1 に、直す前と直した後の版を残しました/).waitFor();
     const change = page.locator('#spec-change');
-    const compared = () =>
+    // 比較元の名前は、過去の版の一覧が届いてから版の番号に変わる。
+    const compared = (name) =>
       change
         .locator('select')
         .first()
-        .evaluate((node) => node.selectedOptions[0].textContent);
-    assert.match(await compared(), /第2版.*（直す前の版）/);
+        .locator('option:checked', { hasText: name })
+        .waitFor({ state: 'attached' });
+    await compared(/第2版.*（直す前の版）/);
     await change.getByText('貸出画面').first().waitFor();
     await shot('design-saved');
     assert.equal(rows()[0].edits.length, 1);
@@ -211,7 +213,7 @@ for (const width of [1280, 360])
       .press('Enter');
     await page.waitForURL(/base=/);
     await change.getByText('貸出画面').first().waitFor();
-    assert.match(await compared(), /第2版.*（変更要求で直す前の版）/);
+    await compared(/第2版.*（変更要求で直す前の版）/);
     // 見るだけでは、次の保存に結び付けない。比べる範囲も示す。
     assert.equal(await select.inputValue(), '');
     await change.getByText(/変更要求に残していない変更も含みます/).scrollIntoViewIfNeeded();
