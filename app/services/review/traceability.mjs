@@ -17,7 +17,7 @@ export const columns = {
 };
 // 版の記録がない古い設計書は、資料はあるため不足に数えず、記録がないことだけを示す。
 const unrecorded = '版の記録なし';
-const complete = new Set(['資料あり', unrecorded, '反映済み', '合格']);
+export const complete = new Set(['資料あり', unrecorded, '反映済み', '合格']);
 const checkStates = { stale: '要再確認', unrecorded };
 function summarize(items, missing) {
   if (!items.length) return '未紐付け';
@@ -166,8 +166,9 @@ function evidenceForChange(r) {
 const list = (rows) => new Map(rows.map((r) => [r.id, r]));
 const describe = (value) => JSON.stringify(value, null, 2);
 
+// 対応表の元になる対応と、その一部だけから状態を決める cellsOf を返す。要件ごとの表も同じ決まりを使う。
 // 共通の仕様や観点表を経由して別計画へは広げない。
-export function matrix(project, planId = '') {
+export function traceParts(project, planId = '') {
   const valid = (r) =>
     r &&
     !r.deleted &&
@@ -420,12 +421,13 @@ export function matrix(project, planId = '') {
       bySpec.get(id)?.push({ t, manual: manualIds.has(id), automatic: automaticIds.has(id) });
     }
   }
-  const rows = specs.map(({ id, title }) => {
+  // entries は bySpec の全部か一部。keep は、残ったレビューのうち状態に数えるものを選ぶ。
+  function cellsOf(id, entries, keep) {
     const cells = {};
     let active = [];
     for (const column of Object.keys(columns)) {
       const items = [];
-      for (const { t, manual, automatic } of bySpec.get(id)) {
+      for (const { t, manual, automatic } of entries) {
         if (t.column !== column) continue;
         let state = t.state;
         // 手動参照で他仕様の合格・反映済みを移さない。
@@ -471,6 +473,7 @@ export function matrix(project, planId = '') {
           if (['合格', '失敗'].includes(i.state)) decided.set(key, [...later, i.id]);
           return true;
         });
+        if (keep) counted = counted.filter(keep);
       }
       if (column === 'implementation') {
         active = items.filter((i) => !i.task && records.get(i.id).status !== 'superseded');
@@ -485,12 +488,22 @@ export function matrix(project, planId = '') {
       const state = summarize(counted, gaps.length);
       cells[column] = { items, state, gaps, missing: !complete.has(state) };
     }
-    return { id, title, content: docs.get(id)?.content ?? '', cells };
-  });
+    return cells;
+  }
+  return { plans, specs, docs, tasks, records, targets, bySpec, cellsOf };
+}
+
+export function matrix(project, planId = '') {
+  const { plans, specs, docs, targets, bySpec, cellsOf } = traceParts(project, planId);
   return {
     planId,
     plans: plans.map(({ id, title, specIds }) => ({ id, title, specIds })),
-    rows,
+    rows: specs.map(({ id, title }) => ({
+      id,
+      title,
+      content: docs.get(id)?.content ?? '',
+      cells: cellsOf(id, bySpec.get(id)),
+    })),
     targets,
   };
 }

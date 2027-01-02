@@ -149,17 +149,29 @@ test('要件の文に書いた認証情報らしい値は、控えの検査で�
 });
 
 // MCP と AI の結果の反映は、画面の API とは別の入口を通る。どの入口からも確定の処理を読み込ませない。
-test('要件を変える処理を読み込むのは、画面の API だけ', () => {
+test('要件と結び付けを変える処理を読み込むのは、画面の API だけ', () => {
   const folder = fileURLToPath(new URL('../../../app/', import.meta.url));
-  const users = readdirSync(folder, { recursive: true }).filter(
-    (file) =>
-      file.endsWith('.mjs') &&
-      /design\/requirements\.mjs|editRequirements|\.\/requirements\.mjs/.test(
-        readFileSync(join(folder, file), 'utf8'),
-      ),
-  );
-  assert.deepEqual(users.map((file) => file.replaceAll('\\', '/')).sort(), [
+  const users = (pattern) =>
+    readdirSync(folder, { recursive: true })
+      .filter((file) => file.endsWith('.mjs') && pattern.test(readFileSync(join(folder, file), 'utf8')))
+      .map((file) => file.replaceAll('\\', '/'))
+      .sort();
+  assert.deepEqual(users(/editRequirements/), [
     'server/requirements.mjs',
     'services/design/requirements.mjs',
+  ]);
+  // 対応表は、確定した要件を読むだけ。
+  assert.deepEqual(users(/design\/requirements\.mjs|\.\/requirements\.mjs/), [
+    'server/requirements.mjs',
+    'services/review/requirement-trace.mjs',
+  ]);
+  assert.deepEqual(users(/requirement-trace\.mjs|editRequirementLink/), [
+    'server/traceability.mjs',
+    'services/review/requirement-trace.mjs',
+  ]);
+  assert.deepEqual(users(/requirement-links\.mjs|saveLink/), [
+    'services/design/requirement-links.mjs',
+    'services/design/requirements.mjs',
+    'services/review/requirement-trace.mjs',
   ]);
 });

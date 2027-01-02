@@ -1,5 +1,6 @@
 import { digest } from '../../core/patch.mjs';
 import { createPlan, registerStep } from '../design/catalog.mjs';
+import { readUnits } from '../design/requirement-rows.mjs';
 import { changeTasks, indexTask } from './plan.mjs';
 
 // 長大な資料の派生データを制限し、残りは人が確認する。
@@ -7,6 +8,9 @@ const limit = 256;
 function shorten(text, length) {
   return text.length <= length ? text : text.slice(0, length).toWellFormed() + '…';
 }
+
+// タスクに残す元の行。要件との照合でも同じ形にして比べる。
+export const excerptOf = (raw) => shorten(raw.trim(), 1200);
 
 // Excel 取込の TSV は引用されたセル内にも改行を含む。要件の一覧は maxLine を変えて全行を読む。
 export function* sourceRows(content, maxLine = 10000) {
@@ -40,6 +44,31 @@ export function* sourceRows(content, maxLine = 10000) {
 
 export const undecided = (text) => /未定|未確定|要確認|不明|TBD|[?？]|\[数式\]/i.test(text);
 
+const textOf = (value) =>
+  value
+    .replace(/^(?:[-*+・]|\d+[.)])\s*(?:\[[ xX]\]\s*)?/, '')
+    .replace(/^\||\|$/g, '')
+    .trim()
+    .split(/[|\t]+/)
+    .map((s) =>
+      s
+        .trim()
+        .replace(/^"([\s\S]*)"$/, '$1')
+        .replaceAll('""', '"'),
+    )
+    .join(' / ');
+// 元の行から自動で作った時の作業内容。後から書き換えたかを確かめるために使う。
+export const workOf = (raw) => shorten(textOf(raw.trim()), 1200);
+const headOf = (text) => shorten(text.replace(/[\r\n]+/g, ' '), 72);
+// 同じく、前置きの「要確認：」などを除いた題名。
+export const titleOf = (raw) => headOf(textOf(raw.trim()));
+// 特定の行からではなく、残りの行や空の仕様書から作ったタスクの題名。
+const wholeTitles = {
+  overflow: '要確認：残りの要件を分割する',
+  empty: '要確認：仕様の作業内容を確認する',
+};
+export const fromWhole = ({ excerpt }) => Object.values(wholeTitles).includes(excerpt);
+
 function units(content) {
   const rows = new Map();
   let fence = false;
@@ -47,7 +76,7 @@ function units(content) {
     if (line > 10000 || rows.size >= limit) {
       rows.set('overflow', {
         line,
-        title: '要確認：残りの要件を分割する',
+        title: wholeTitles.overflow,
         description: '元資料の残りを確認してください。',
       });
       break;
@@ -55,18 +84,7 @@ function units(content) {
     const value = raw.trim();
     if (/^(`{3}|~~~)/.test(value)) fence = !fence;
     if (!value || fence || /^(?:#|~~~|`{3}|<!--|[-| :]+$)/.test(value)) continue;
-    const text = value
-      .replace(/^(?:[-*+・]|\d+[.)])\s*(?:\[[ xX]\]\s*)?/, '')
-      .replace(/^\||\|$/g, '')
-      .trim()
-      .split(/[|\t]+/)
-      .map((s) =>
-        s
-          .trim()
-          .replace(/^"([\s\S]*)"$/, '$1')
-          .replaceAll('""', '"'),
-      )
-      .join(' / ');
+    const text = textOf(value);
     if (!text || /^(?:ID|番号|No\.?|要件ID|項番|要件|項目) \/ /i.test(text)) continue;
     const code = /^(?:[A-Z]+[-_]\d+|要件[-ー]?\d+)(?=\s|[:：])/i.exec(text)?.[0];
     const key = code ?? digest(text);
@@ -80,15 +98,15 @@ function units(content) {
     rows.set(key, {
       line,
       anonymous: !code,
-      excerpt: shorten(value, 1200),
-      title: (unclear ? '要確認：' : '') + shorten(text.replace(/[\r\n]+/g, ' '), 72),
+      excerpt: excerptOf(value),
+      title: (unclear ? '要確認：' : '') + headOf(text),
       description: shorten(text, 1200),
     });
   }
   if (!rows.size)
     rows.set('empty', {
       line: 1,
-      title: '要確認：仕様の作業内容を確認する',
+      title: wholeTitles.empty,
       description: '具体的な要件を元資料で確認してください。',
     });
   return rows;
@@ -191,9 +209,19 @@ export function generateSpec(project, doc, previous, trace) {
     plan.steps.push(...steps);
   }
   const tasks = changeTasks({ ...plan, steps }, [], { action: 'generate' }, trace.createId);
+  // 表の行の先頭の数が番号か値かは、見出しで決まる。後で見出しが変わっても同じ文の要件と
+  // 照合できるよう、作った時に要件として読んだ文の照合値を残す。
+  const digests = new Map(
+    readUnits(doc.content).units.flatMap(({ key, lines }) => lines.map((line) => [line, key])),
+  );
   for (const [i, task] of tasks.entries()) {
-    task.description = added[i].description;
-    task.origin = { line: added[i].line, excerpt: added[i].excerpt ?? added[i].title };
+    const { description, line, excerpt, title } = added[i];
+    task.description = description;
+    task.origin = {
+      line,
+      excerpt: excerpt ?? title,
+      ...(excerpt && digests.has(line) && { digest: digests.get(line) }),
+    };
     indexTask(project, task, trace, true);
   }
   (project.tasks ??= []).push(...tasks);

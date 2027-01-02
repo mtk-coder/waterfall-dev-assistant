@@ -679,7 +679,7 @@ test('直前のまとめた確定を、残す件数を示して確かめてか�
   const { state, click, group, document } = await setup(t, reply({ last }));
   await click('直前の確定140件と対象外3件を取り消す');
   assert.equal(state.posts.length, 0);
-  assert.match(group('candidates').textContent, /仕様書の行が変わった2件は、そのまま残します/);
+  assert.match(group('candidates').textContent, /タスクを結び付けたか、仕様書の行が変わった2件は、そのまま残します/);
   await click('やめる');
   assert.match(document.activeElement.textContent, /^直前の確定140件/);
   await click('直前の確定140件と対象外3件を取り消す');
