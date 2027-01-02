@@ -383,7 +383,7 @@ export function mountRequirements(root, projectId, request = api) {
           ? [
               el(
                 'p',
-                'その後に別の操作をしたか、仕様書の行が変わった' +
+                'その後に別の操作をしたか、タスクを結び付けたか、仕様書の行が変わった' +
                   kept +
                   '件は、そのまま残します。',
               ),

@@ -290,3 +290,76 @@ test('結び付けが保存できなければ入力を残し、結果が分か�
   assert.match(document.activeElement.textContent, /人の判断を取り消しました/);
   assert.equal(search().value, '画');
 });
+
+test('仕様書の数と要件の数を言葉で分け、共通の確認が原因の失敗と、対象の分からない確認を示す', async (t) => {
+  const review = (more) => ({ ...cellsOf('未実施'), review: { state: '失敗', missing: true, ...more } });
+  const rows = [
+    requirement(1, { cells: review({ shared: ['仕様書', '計画'] }) }),
+    requirement(2, { cells: review() }),
+  ];
+  const { document, dom } = await open(t, 'words', () => Response.json(overview(rows, { lost: 1 })));
+  assert.match(document.getElementById('notice').textContent, /^仕様書 2 \/ 2件/);
+  assert.equal(document.querySelector('#head th').textContent, '仕様書');
+  assert.equal(document.querySelector('#filter option').textContent, 'すべての仕様書');
+  document.querySelector('.requirement-open').click();
+  const [shared, own] = document.querySelectorAll('.requirement-item');
+  assert.match(shared.textContent, /失敗仕様書・計画の確認による/);
+  assert.doesNotMatch(own.textContent, /確認による/);
+  assert.match(document.querySelector('.requirement-panel').textContent, /工程の確認が1件/);
+  document.getElementById('search').value = 'ない語';
+  document.getElementById('search').dispatchEvent(new dom.window.Event('input'));
+  assert.match(document.getElementById('notice').textContent, /該当する仕様書はありません/);
+});
+
+test('見ている間に取り下げられた要件は、読み込み直すと一覧から外し、続けて使える', async (t) => {
+  let rows = [requirement(1), requirement(2)];
+  const gone = { error: 'この要件は、確定した要件の一覧からなくなりました。' };
+  const respond = (query) => {
+    if (!query.has('requirementId')) return Response.json(overview(rows));
+    const row = rows.find(({ id }) => id === query.get('requirementId'));
+    return row
+      ? Response.json({
+          projectId: 'p',
+          signer: '田中',
+          detail: { ...row, specId: 'SPEC-a', linkedTasks: [], missingTasks: [], shared: [], choices: [] },
+        })
+      : Response.json(gone, { status: 409 });
+  };
+  const { document, wait, find } = await open(t, 'gone', respond);
+  document.querySelector('.requirement-open').click();
+  rows = [rows[1]];
+  const first = document.querySelector('.requirement-item');
+  first.open = true;
+  first.ontoggle();
+  await wait();
+  assert.match(first.textContent, /なくなりました/);
+  find('要件の状態を読み込み直す').click();
+  await wait();
+  assert.match(document.querySelector('.requirement-open').textContent, /要件 1件/);
+  assert.equal(document.querySelectorAll('.requirement-item').length, 1);
+  assert.match(document.activeElement.textContent, /R-1は、確定した要件の一覧からなくなりました/);
+  const left = document.querySelector('.requirement-item');
+  left.open = true;
+  left.ontoggle();
+  await wait();
+  assert.match(left.textContent, /この要件のタスク/);
+});
+
+test('最後の要件が取り下げられたら、対応表の上で知らせる', async (t) => {
+  let rows = [requirement(1)];
+  const { document, wait, find } = await open(t, 'last', (query) =>
+    query.has('requirementId')
+      ? Response.json({ error: 'なくなりました。' }, { status: 409 })
+      : Response.json(overview(rows)),
+  );
+  document.querySelector('.requirement-open').click();
+  const item = document.querySelector('.requirement-item');
+  item.open = true;
+  item.ontoggle();
+  await wait();
+  rows = [];
+  find('要件の状態を読み込み直す').click();
+  await wait();
+  assert.equal(document.querySelector('.requirement-open'), null);
+  assert.match(document.activeElement.textContent, /R-1は、確定した要件の一覧からなくなりました/);
+});

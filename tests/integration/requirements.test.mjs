@@ -6,6 +6,7 @@ import { catalog } from '../../app/services/review/tools.mjs';
 import { gateSummary, gateTool } from '../../app/services/tasks/phase-gate.mjs';
 import { generated, propose, start } from '../helpers/implementation-context.mjs';
 import { git } from '../helpers/review.mjs';
+import { updateProjects } from '../../app/storage/projects.mjs';
 
 const path = '/api/requirements';
 const file = 'long.txt';
@@ -16,6 +17,12 @@ test('要件の記録は相談・依頼・Tool の結果・要約に入れず、
     git(root, 'add', '--', file);
   });
   const { projectId } = app.ids;
+  // 自動で作ったタスクに残る、元の行の読み方の照合値。
+  const origin = { line: 1, excerpt: '目印の元の行', digest: '目印の照合値' };
+  updateProjects(app.c, (db) => {
+    const { tasks } = db.projects.find(({ id }) => id === projectId);
+    tasks.find(({ id }) => id === 'TASK-a').origin = origin;
+  });
   await app.impact({ targets: [{ file }] });
   const sources = { targetPaths: [file], sourceIds: ['TASK-a', 'SPEC-a'] };
   const proposals = propose(file);
@@ -97,7 +104,7 @@ test('要件の記録は相談・依頼・Tool の結果・要約に入れず、
     for (const value of [row.id, row.digest, row.history[0].at, '目印の名前'])
       assert.ok(!after.join().includes(value), value);
   const [link] = project().requirementLinks;
-  for (const value of [link.digest, link.content, link.history[0].at])
+  for (const value of [origin.digest, link.digest, link.content, link.history[0].at])
     assert.ok(!after.join().includes(value), value);
 });
 

@@ -13,7 +13,7 @@ let data,
   generation = 0,
   focus;
 const recheck = {
-  要再確認: '設計書を確認した後に、この要件の仕様書の本文が変わりました。',
+  要再確認: '設計書を確認した後に、この仕様書の本文が変わりました。',
   版の記録なし: 'どの版の仕様書で確認したか記録がありません。',
 };
 function button(text, action, label) {
@@ -49,22 +49,22 @@ function render() {
           ? Object.values(r.cells).some((c) => c.missing)
           : r.cells[filter]?.missing),
     );
+  const count = rows.length + ' / ' + data.rows.length + '件';
   $('notice').textContent =
-    rows.length +
-    ' / ' +
-    data.rows.length +
-    ' 要件　' +
+    '仕様書 ' +
+    count +
+    '　' +
     (!data.rows.length
-      ? '対象の要件がありません。'
+      ? '対象の仕様書がありません。'
       : !rows.length
-        ? '該当する要件はありません。'
+        ? '該当する仕様書はありません。'
         : '件数は自動・手動の対応の合計です。');
   table.hidden = $('table-fold').hidden = !rows.length;
   const gaps = rows.filter((r) => Object.values(r.cells).some((c) => c.missing)).length;
-  $('table-count').textContent = rows.length + ' / ' + data.rows.length + '件';
+  $('table-count').textContent = count;
   $('table-note').textContent = gaps ? '不足あり ' + gaps + '件' : '';
   $('head').replaceChildren(
-    ...['要件', ...Object.values(data.columns)].map((label) =>
+    ...['仕様書', ...Object.values(data.columns)].map((label) =>
       Object.assign(el('th', label), { scope: 'col' }),
     ),
   );
@@ -148,7 +148,7 @@ function show(row, key) {
       const refs = data.rows.filter((r) => r.cells[key].items.some((i) => i.id === t.id));
       if (refs.length)
         d.append(
-          el('small', '対応要件　' + refs.map((r) => r.title + ' (' + r.id + ')').join('、')),
+          el('small', '対応する仕様書　' + refs.map((r) => r.title + ' (' + r.id + ')').join('、')),
         );
       if (!item || item.manual)
         d.append(
@@ -174,7 +174,7 @@ function show(row, key) {
     addable.element.append(
       el(
         'small',
-        '資料を開いて登録できます。自動対応は元の資料で管理します。手動対応で他の要件の合格は引き継ぎません。',
+        '資料を開いて登録できます。自動対応は元の資料で管理します。手動対応で他の仕様書の合格は引き継ぎません。',
       ),
     );
     if (!rest.length) addable.element.append(el('p', '追加できる対象がありません。'));
@@ -248,7 +248,7 @@ async function load(edit = null, inspect = false) {
     }
     const filter = $('filter').value;
     $('filter').replaceChildren(
-      option('', '全要件'),
+      option('', 'すべての仕様書'),
       option('missing', '不足あり'),
       ...Object.entries(data.columns).map(([k, v]) => option(k, v + 'の不足')),
     );
@@ -281,7 +281,7 @@ dialog.onclose = () => {
 $('search').oninput = $('filter').onchange = () => {
   if (!data) return;
   render();
-  // 探している要件を、閉じた表の中に隠さない。
+  // 探している仕様書を、閉じた表の中に隠さない。
   if (!table.hidden) $('table-fold').open = true;
 };
 $('plan').onchange = $('reload').onclick = () => load();
@@ -527,6 +527,16 @@ function requirementRows() {
       fold.append(ul);
       nodes.push(rowFold(fold, spec.id + ' unbound'));
     }
+    if (spec.lost)
+      nodes.push(
+        el(
+          'p',
+          'タスクがない工程の確認が' +
+            spec.lost +
+            '件あります。どの要件の確認か分からないため、要件の状態には数えていません。上の対応表の「レビュー」で確かめてください。',
+          'attention',
+        ),
+      );
     if (spec.loose)
       nodes.push(
         el(
@@ -553,11 +563,13 @@ function requirementRows() {
     if (reasons.length) text.append(el('small', reasons.join(' ・ '), 'attention'));
     summary.append(el('strong', row.number ?? ''), text);
     for (const [key, label] of Object.entries(found.columns)) {
-      const { state, missing, reason } = row.cells[key];
+      const { state, missing, reason, shared } = row.cells[key];
       const cell = el('span', undefined, 'requirement-state');
       cell.dataset.state = warnings.includes(state) ? 'warning' : missing ? 'missing' : 'done';
       cell.append(el('small', label), ' ' + state);
       if (reason && missing) cell.append(el('small', reason));
+      // この要件自身の結果と見分けられるよう、原因になった共通の確認を示す。
+      if (shared) cell.append(el('small', shared.join('・') + 'の確認による'));
       summary.append(cell);
     }
     return summary;
@@ -748,7 +760,14 @@ function requirementRows() {
   function goneItem(detail, task, td) {
     const li = el('li');
     li.append(
-      el('p', '結び付けたタスクは削除されています。', 'attention'),
+      el(
+        'p',
+        task.moved
+          ? '結び付けたタスクは、今はこの仕様書の計画にありません。要件の状態には数えていません。'
+          : '結び付けたタスクは削除されています。',
+        'attention',
+      ),
+      ...(task.moved && task.title ? [taskLink(task)] : []),
       el('small', task.id),
       ...history(task),
       ...actionsOf(detail, task, td, [
@@ -848,10 +867,11 @@ function requirementRows() {
       let next, result;
       try {
         next = await api(query(), { cache: 'no-store' });
+        if (current !== turn) return;
+        if (!rowOf(next, requirementId)) return drop(next, requirementId);
         result = await api(query({ requirementId }), { cache: 'no-store' });
       } catch (error) {
         if (current !== turn) return;
-        if (next) found = next;
         place.textContent = '読み込めませんでした。' + error.message;
         return tell(place);
       } finally {
@@ -869,12 +889,37 @@ function requirementRows() {
     again.dataset.reload = '';
     return again;
   }
+  const rowOf = ({ specs }, requirementId) =>
+    specs.flatMap(({ rows }) => rows).find(({ id }) => id === requirementId);
+  // 見ている間に取り下げなどでなくなった要件を一覧から外し、ほかの要件は続けて使えるようにする。
+  function drop(next, requirementId) {
+    const spec = found.specs.find(({ rows }) => rows.some(({ id }) => id === requirementId));
+    const { number } = rowOf(found, requirementId);
+    found = next;
+    details.clear();
+    openRows.delete(requirementId);
+    draw();
+    const text =
+      (number ?? '選んだ要件') +
+      'は、確定した要件の一覧からなくなりました。ほかの要件は最新の状態です。';
+    const place = document
+      .getElementById('requirements-of-' + spec.id)
+      ?.querySelector('.requirement-panel > [role=status]');
+    if (place) {
+      place.textContent = text + place.textContent;
+      return tell(place);
+    }
+    // 確定した要件がなくなった仕様書には、要件を並べる場所がない。
+    note.prepend(text);
+    note.tabIndex = -1;
+    tell(note);
+  }
   function redraw(requirementId, notice) {
     draw();
     const node = [...$('rows').querySelectorAll('[data-requirement]')].find(
       (item) => item.dataset.requirement === requirementId,
     );
-    const row = found.specs.flatMap(({ rows }) => rows).find(({ id }) => id === requirementId);
+    const row = rowOf(found, requirementId);
     if (node) return fillDetail(row, node.querySelector('.requirement-body'), node.closest('td'), notice);
     // 絞り込みの対象から外れた要件は、一覧の件数の場所で結果を知らせる。
     const spec = found.specs.find(({ rows }) => rows.includes(row));

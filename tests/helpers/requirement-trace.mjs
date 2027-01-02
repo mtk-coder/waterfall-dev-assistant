@@ -24,11 +24,17 @@ export const fiveRows = [
 ].join('\n');
 
 // 合成の案件に、要件の確定から変更案・テスト・レビューまでを、画面と同じ処理で記録する。
+// old は、元の行の読み方をタスクに残していなかった、以前のアプリの記録にする。
 export function requirementCase(
   project = { id: 'PROJECT-r', name: '合成案件', records: [], links: [] },
+  { old = false } = {},
 ) {
   const db = { projects: [project], activeProjectId: project.id, displayName: '田中' };
-  const save = (body) => saveDocument(project, body, trace, db);
+  const save = (body) => {
+    const row = saveDocument(project, body, trace, db);
+    if (old) for (const { origin } of project.tasks ?? []) delete origin?.digest;
+    return row;
+  };
   const write = (content, title = '備品貸出の仕様') =>
     save({ action: 'create', type: 'SPEC', title, content });
   const rewrite = (spec, content) => save({ action: 'update', id: spec.id, content });

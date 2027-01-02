@@ -540,3 +540,202 @@ test('同じ計画に足した要件のないタスクや、複数の仕様書�
   assert.equal(app.view().specs[0].unboundTasks[0].id, task.id);
   assert.equal(digest(app.detail(app.requirement('検索')).text), digest('検索'));
 });
+
+const limits = (rows, head = '上限') =>
+  '| ' + head + ' | 内容 |\n|---|---|\n' + rows.map((row) => '| ' + row + ' |\n').join('') + '\n';
+// 画面でタスクを削除したときと同じように、計画と記録から外す。
+function remove(app, task) {
+  const { project, trace } = app;
+  const plan = project.plans.find(({ id }) => id === task.planId);
+  project.tasks = project.tasks.filter((row) => row !== task);
+  trace.removeRecord(project, task.id);
+  return plan;
+}
+
+const older = () => requirementCase(undefined, { old: true });
+
+test('値の列の行のタスクを、値がない同じ文の要件の結果にしない', () => {
+  const now = requirementCase();
+  const before = limits(['5 | 貸出できる冊数']) + '- 貸出できる冊数\n';
+  const doc = now.write(before);
+  now.confirm(doc);
+  const { task: five } = finish(now, doc, '| 5');
+  remove(now, now.taskOf('- 貸出できる冊数'));
+  now.rewrite(doc, '- 貸出できる冊数\n');
+  const [value, plain] = ['5 / 貸出できる冊数', '貸出できる冊数'].map((text) =>
+    now.view().specs[0].rows.find((row) => row.text === text),
+  );
+  assert.equal(now.detail(value).linkedTasks[0].id, five.id);
+  assert.deepEqual([value.state, value.cells.implementation.state], ['missing', '要再確認']);
+  assert.deepEqual([plain.tasks, plain.doubt, plain.cells.implementation.state], [0, false, '未紐付け']);
+
+  // 以前の記録には、先頭の数が値だったことが残っていない。
+  const app = older();
+  const list = '- 貸出できる冊数\n- 履歴\n';
+  const spec = app.write(limits(['5 | 貸出できる冊数', '7 | 貸出できる日数']) + list);
+  app.confirm(spec);
+  finish(app, spec, '| 5');
+  remove(app, app.taskOf('- 貸出できる冊数'));
+  app.rewrite(spec, limits(['7 | 貸出できる日数']) + list);
+  const row = app.project.requirements.find(({ text }) => text === '貸出できる冊数');
+  const [task] = app.detail(row).linkedTasks;
+  assert.equal(task.kind, 'unsure');
+  assert.match(task.reason, /番号か値か/);
+  const { cells } = app.view().specs[0].rows.find(({ id }) => id === row.id);
+  for (const { state } of Object.values(cells)) assert.equal(state, '要再確認');
+  // 値の行だった要件の側にも、確かめるタスクとして残る。
+  assert.equal(app.detail(app.requirement('5 / 貸出')).linkedTasks[0].kind, 'unsure');
+  app.link(row, task, 'exclude');
+  assert.deepEqual(app.states('履歴'), none);
+});
+
+test('番号か値かを決められない行は、表の形を変えた後に自動で結ばない', () => {
+  for (const make of [requirementCase, older]) changedShapes(make);
+});
+function changedShapes(make) {
+  const bullets = '- 貸出できる冊数\n';
+  const numbers = limits(['1 | 貸出できる冊数'], 'No');
+  for (const [name, before, after, early = true] of [
+    ['表から箇条書き', limits(['5 | 貸出できる冊数']), bullets],
+    ['Excelの形から箇条書き', '上限\t内容\n5\t貸出できる冊数\n', bullets],
+    ['値の列から番号の列', limits(['5 | 貸出できる冊数']), numbers],
+    ['見出しだけの変更', limits(['1 | 貸出できる冊数']), numbers],
+    ['確定していない値の行', limits(['5 | 貸出できる冊数']), bullets, false],
+    ['確定していない番号の行', limits(['5 | 貸出できる冊数'], 'No'), bullets, false],
+  ]) {
+    const old = make === older;
+    const app = make();
+    const spec = app.write(before);
+    if (early) app.confirm(spec);
+    const { task } = finish(app, spec, '貸出できる冊数');
+    app.rewrite(spec, after);
+    app.confirm(spec);
+    const row = app.project.requirements.find(({ text }) => text === '貸出できる冊数');
+    const found = app.detail(row).linkedTasks.find(({ id }) => id === task.id);
+    const { cells } = app.view().specs[0].rows.find(({ id }) => id === row.id);
+    const number = name.includes('番号の行');
+    // 読み方が残っていれば、値の行とは結ばず、番号の行とは確かに結ぶ。
+    assert.equal(found?.kind, old ? 'unsure' : number ? 'automatic' : undefined, name);
+    assert.equal(['反映済み', '部分'].includes(cells.implementation.state), !old && number, name);
+  }
+}
+
+test('番号の列の行は、番号がずれても、箇条書きに直しても確認を求めない', () => {
+  const app = requirementCase();
+  const spec = app.write(limits(['1 | 登録', '2 | 検索'], 'No'));
+  app.confirm(spec);
+  const { task } = finish(app, spec, '検索');
+  for (const after of [limits(['1 | 足した行', '2 | 登録', '3 | 検索'], 'No'), '- 登録\n- 検索\n']) {
+    app.rewrite(spec, after);
+    assert.equal(
+      app.detail(app.requirement('検索')).linkedTasks.find(({ id }) => id === task.id).kind,
+      'automatic',
+    );
+  }
+});
+
+test('自動で作ったタスクの題名が別の内容に変わったら、確認を求める', () => {
+  const app = requirementCase();
+  const spec = app.write('- 登録は未定\n- 検索\n');
+  app.confirm(spec);
+  const task = app.taskOf('登録');
+  assert.match(task.title, /^要確認：/);
+  // 前置きを外しても、書き足しても、元の文が残っていれば同じ作業とみなす。
+  for (const title of ['登録は未定', '【急ぎ】登録は未定（田中）']) {
+    task.title = title;
+    assert.deepEqual(reasonOf(app, '登録'), [['automatic', undefined]], title);
+  }
+  task.title = '備品を削除できる';
+  assert.match(reasonOf(app, '登録')[0][1], /題名/);
+  app.link(app.requirement('登録'), task);
+  assert.equal(reasonOf(app, '登録')[0][0], 'manual');
+});
+
+test('共通の確認が原因の失敗を、要件自身の失敗と分けて返す', () => {
+  const app = requirementCase();
+  const spec = app.write(fiveRows);
+  app.confirm(spec);
+  const { task, change, doc } = finish(app, spec, '検索');
+  const review = (text) => {
+    const { id } = app.requirement(text);
+    return app.view().specs[0].rows.find((row) => row.id === id).cells.review;
+  };
+  assert.equal(review('検索').shared, undefined);
+  for (const [target, names] of [
+    [spec.id, ['仕様書']],
+    [doc.id, ['仕様書', '設計書']],
+    [task.planId, ['仕様書', '設計書', '計画']],
+  ]) {
+    app.review(target, 'fail');
+    for (const text of ['検索', '登録']) {
+      assert.equal(review(text).state, '失敗');
+      assert.deepEqual(review(text).shared.toSorted(), names.toSorted(), text);
+    }
+  }
+  app.review(change.id, 'fail');
+  assert.equal(review('検索').shared, undefined, '自身の失敗があれば、共通の確認だけが原因とは示さない');
+  assert.ok(review('登録').shared);
+  const alone = requirementCase();
+  const other = alone.write(fiveRows);
+  alone.confirm(other);
+  alone.review(alone.taskOf('登録').stepId, 'fail');
+  const { rows } = alone.view().specs[0];
+  assert.deepEqual(rows[0].cells.review.shared, ['工程']);
+  assert.equal(rows[1].cells.review.state, '未実施');
+  assert.equal(rows[1].cells.review.shared, undefined);
+});
+
+test('壊れた1件のために、要件の一覧と詳細の全体を止めない', () => {
+  const app = requirementCase();
+  const spec = app.write(fiveRows);
+  app.confirm(spec);
+  const { tasks } = app.handmade([spec], ['画面']);
+  const row = app.requirement('登録');
+  app.link(row, tasks[0]);
+  const [link] = app.project.requirementLinks;
+  link.history.push(null, 'x');
+  assert.equal(app.detail(row).linkedTasks.find(({ kind }) => kind === 'manual').history.length, 1);
+  app.link(row, tasks[0], 'clear');
+  assert.equal(app.project.requirementLinks[0].history.length, 4, '読めない履歴も消さない');
+  for (const [key, value] of [['description', 5], ['description', null], ['description', {}], ['title', 5], ['title', null]]) {
+    const task = app.taskOf('検索');
+    const before = task[key];
+    task[key] = value;
+    assert.equal(app.view().specs[0].rows.length, 5);
+    assert.equal(reasonOf(app, '検索')[0][0], 'unsure', key + value);
+    assert.equal(app.states('登録')[1], '未実施');
+    task[key] = before;
+  }
+});
+
+test('結び付けたタスクがこの仕様書の計画から外れたら、理由を示して取り消せる', () => {
+  const app = requirementCase();
+  const spec = app.write(fiveRows);
+  const other = app.write('- 通知\n', '通知の仕様');
+  app.confirm(spec);
+  const { plan, tasks } = app.handmade([spec, other], ['画面']);
+  const row = app.requirement('登録');
+  app.link(row, tasks[0]);
+  const auto = app.taskOf('登録').planId;
+  for (const item of [plan, tasks[0], ...app.project.records.filter(({ id }) => [plan.id, tasks[0].id].includes(id))])
+    item.specIds = [other.id];
+  const [gone] = app.detail(row).missingTasks;
+  assert.deepEqual([gone.id, gone.title, gone.moved], [tasks[0].id, '画面', true]);
+  assert.deepEqual(app.detail(row, auto).missingTasks, [], '計画の絞り込みでは、外れたと示さない');
+  app.link(row, tasks[0], 'clear');
+  assert.deepEqual(app.detail(row).missingTasks, []);
+});
+
+test('タスクを削除した工程の確認は、ほかの要件の失敗にせず、対象が分からないと示す', () => {
+  const app = requirementCase();
+  const spec = app.write(fiveRows);
+  app.confirm(spec);
+  const task = app.taskOf('登録');
+  app.review(task.stepId, 'fail');
+  assert.equal(app.states('登録')[2], '失敗');
+  assert.equal(app.view().specs[0].lost, 0);
+  remove(app, task);
+  assert.equal(app.states('検索')[2], '未実施');
+  assert.equal(app.view().specs[0].lost, 1);
+  assert.equal(matrix(app.project).rows[0].cells.review.state, '失敗', '対応表の行は今までどおり');
+});

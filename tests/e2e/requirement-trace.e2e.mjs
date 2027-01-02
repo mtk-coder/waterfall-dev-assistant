@@ -189,3 +189,45 @@ test('文が変わった要件は合格と示さず、確かめた結果が届�
   assert.equal(saved().requirementLinks.length, 1);
   assert.deepEqual(errors, []);
 });
+
+test('共通の確認による失敗を見分け、見ている間に取り下げた要件があっても続けて使える', async (t) => {
+  const { page, errors, told, both, open, item } = await prepare(t, (app) => {
+    const spec = app.write(fiveRows);
+    app.confirm(spec);
+    app.review(app.change(app.taskOf('登録')).id, 'fail');
+    app.review(spec.id, 'fail');
+  });
+  await open();
+  await page.getByText('仕様書 1 / 1件', { exact: false }).waitFor();
+  await page.getByRole('button', { name: /^要件 5件/ }).press('Enter');
+  const review = (number) =>
+    item(number).locator('summary .requirement-state').nth(2).textContent();
+  assert.equal(await review('R-1'), 'レビュー 失敗');
+  assert.equal(await review('R-2'), 'レビュー 失敗仕様書の確認による');
+  await both('shared');
+  // 表示を変えずに、別の画面で取り下げた状態にする。
+  await page.evaluate(async () => {
+    const { api } = await import('/static/api/client.js');
+    const projectId = globalThis.document.getElementById('app-nav').dataset.activeProjectId;
+    const now = await api('/api/requirements?' + new URLSearchParams({ projectId }));
+    await api('/api/requirements', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        projectId,
+        specId: now.specId,
+        shown: now.shown,
+        action: 'withdraw',
+        id: now.confirmed.find(({ number }) => number === 'R-2').id,
+      }),
+    });
+  });
+  await item('R-2').locator(':scope > summary').press('Enter');
+  await item('R-2').getByRole('button', { name: '要件の状態を読み込み直す' }).press('Enter');
+  await told('R-2は、確定した要件の一覧からなくなりました');
+  assert.equal(await page.locator('.requirement-item').count(), 4);
+  await both('withdrawn');
+  await item('R-3').locator(':scope > summary').press('Enter');
+  await item('R-3').getByText('この要件のタスク').waitFor();
+  assert.deepEqual(errors, []);
+});

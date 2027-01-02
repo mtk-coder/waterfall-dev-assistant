@@ -6,6 +6,7 @@ import { launch, setup } from '../../../helpers/review.mjs';
 import { context } from '../../../../app/integrations/git.mjs';
 import { readProjects, updateProjects } from '../../../../app/storage/projects.mjs';
 import { instructionVersion } from '../../../../app/core/ai-results.mjs';
+import { readUnits } from '../../../../app/services/design/requirement-rows.mjs';
 import { collectChatEvidence } from '../../../../app/services/consistency/chat-evidence.mjs';
 
 async function fixture(t) {
@@ -308,4 +309,20 @@ test('並べ替えと明示IDの改訂を区別し、部分差替では不明な
   assert.equal(await update(revision), 0);
   assert.equal(await update(revision.split('\n').reverse().join('\n')), 0);
   assert.deepEqual(read().tasks, tasks);
+});
+
+test('表の行は、見出しで決まる読み方の照合値をタスクに残す', async (t) => {
+  const { design, read } = await fixture(t);
+  const keyOf = (text) => readUnits(text).units[0].key;
+  const digests = () =>
+    read().tasks.filter(({ origin }) => origin.excerpt.includes('冊')).map(({ origin }) => origin.digest);
+  const table = (head) => '| ' + head + ' | 内容 |\n|---|---|\n| 5 | 冊数 |\n';
+  await design({ ...spec, content: table('No') });
+  assert.deepEqual(digests(), [keyOf('- 冊数')]);
+  const other = await design({ ...spec, title: '別の仕様', content: table('上限') });
+  assert.deepEqual(digests()[1], keyOf('| 5 | 冊数 |'));
+  // 特定の行から作っていないタスクには残さない。
+  await design({ ...spec, title: '空の仕様', content: '# 見出し' });
+  assert.equal(read().tasks.at(-1).origin.digest, undefined);
+  assert.ok(other.id);
 });

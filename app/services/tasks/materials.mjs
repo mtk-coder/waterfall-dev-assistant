@@ -1,5 +1,6 @@
 import { digest } from '../../core/patch.mjs';
 import { createPlan, registerStep } from '../design/catalog.mjs';
+import { readUnits } from '../design/requirement-rows.mjs';
 import { changeTasks, indexTask } from './plan.mjs';
 
 // 長大な資料の派生データを制限し、残りは人が確認する。
@@ -58,6 +59,9 @@ const textOf = (value) =>
     .join(' / ');
 // 元の行から自動で作った時の作業内容。後から書き換えたかを確かめるために使う。
 export const workOf = (raw) => shorten(textOf(raw.trim()), 1200);
+const headOf = (text) => shorten(text.replace(/[\r\n]+/g, ' '), 72);
+// 同じく、前置きの「要確認：」などを除いた題名。
+export const titleOf = (raw) => headOf(textOf(raw.trim()));
 // 特定の行からではなく、残りの行や空の仕様書から作ったタスクの題名。
 const wholeTitles = {
   overflow: '要確認：残りの要件を分割する',
@@ -95,7 +99,7 @@ function units(content) {
       line,
       anonymous: !code,
       excerpt: excerptOf(value),
-      title: (unclear ? '要確認：' : '') + shorten(text.replace(/[\r\n]+/g, ' '), 72),
+      title: (unclear ? '要確認：' : '') + headOf(text),
       description: shorten(text, 1200),
     });
   }
@@ -205,9 +209,19 @@ export function generateSpec(project, doc, previous, trace) {
     plan.steps.push(...steps);
   }
   const tasks = changeTasks({ ...plan, steps }, [], { action: 'generate' }, trace.createId);
+  // 表の行の先頭の数が番号か値かは、見出しで決まる。後で見出しが変わっても同じ文の要件と
+  // 照合できるよう、作った時に要件として読んだ文の照合値を残す。
+  const digests = new Map(
+    readUnits(doc.content).units.flatMap(({ key, lines }) => lines.map((line) => [line, key])),
+  );
   for (const [i, task] of tasks.entries()) {
-    task.description = added[i].description;
-    task.origin = { line: added[i].line, excerpt: added[i].excerpt ?? added[i].title };
+    const { description, line, excerpt, title } = added[i];
+    task.description = description;
+    task.origin = {
+      line,
+      excerpt: excerpt ?? title,
+      ...(excerpt && digests.has(line) && { digest: digests.get(line) }),
+    };
     indexTask(project, task, trace, true);
   }
   (project.tasks ??= []).push(...tasks);
